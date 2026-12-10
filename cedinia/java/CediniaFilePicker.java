@@ -288,34 +288,96 @@ public class CediniaFilePicker {
     /**
      * Query MediaStore for a content:// URI matching the given filesystem path.
      * Returns null if the file is not indexed in MediaStore.
+     *
+     * The same file is addressable as /sdcard/..., /storage/emulated/0/... and
+     * /storage/self/primary/..., while MediaStore stores only one of them in
+     * MediaColumns.DATA, so every equivalent spelling is tried.
      */
     private static Uri queryMediaStoreUri(Activity activity, String path) {
+        if (activity == null || path == null || path.isEmpty()) {
+            return null;
+        }
+        ContentResolver cr = activity.getContentResolver();
+        ArrayList<String> candidates = mediasStorePathCandidates(path);
         String[] projection = { android.provider.MediaStore.MediaColumns._ID };
         String   selection  = android.provider.MediaStore.MediaColumns.DATA + "=?";
-        String[] args       = { path };
         Uri[] collections = {
-            android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-            android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-            android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
-            android.provider.MediaStore.Files.getContentUri("external"),
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+            MediaStore.Files.getContentUri("external"),
         };
-        for (Uri col : collections) {
-            try {
-                android.database.Cursor c = activity.getContentResolver().query(
-                    col, projection, selection, args, null);
-                if (c != null) {
-                    try {
-                        if (c.moveToFirst()) {
-                            long id = c.getLong(0);
-                            return Uri.withAppendedPath(col, String.valueOf(id));
+        for (String candidate : candidates) {
+            String[] args = { candidate };
+            for (Uri col : collections) {
+                try {
+                    android.database.Cursor c = cr.query(col, projection, selection, args, null);
+                    if (c != null) {
+                        try {
+                            if (c.moveToFirst()) {
+                                long id = c.getLong(0);
+                                return Uri.withAppendedPath(col, String.valueOf(id));
+                            }
+                        } finally {
+                            c.close();
                         }
-                    } finally {
-                        c.close();
                     }
+                } catch (Exception e) {
+                    Log.d(TAG, "queryMediaStoreUri: " + col + " skipped: " + e);
                 }
-            } catch (Exception e) {
-                Log.d(TAG, "queryMediaStoreUri: " + col + " skipped: " + e);
             }
+        }
+        Log.d(TAG, "queryMediaStoreUri: no row for " + path + " (tried " + candidates.size()
+                + " spelling(s))");
+        return null;
+    }
+
+    /** Every spelling of {@code path} that MediaStore may have in its _DATA column. */
+    private static ArrayList<String> mediasStorePathCandidates(String path) {
+        ArrayList<String> out = new ArrayList<String>();
+        addIfAbsent(out, path);
+        String canonical = canonicalPrimaryPath(path);
+        addIfAbsent(out, canonical);
+        String primary = "/storage/emulated/0";
+        if (canonical.startsWith(primary)) {
+            addIfAbsent(out, "/sdcard" + canonical.substring(primary.length()));
+        }
+        try {
+            addIfAbsent(out, canonicalPrimaryPath(new File(path).getCanonicalPath()));
+        } catch (Exception ignored) {
+            // getCanonicalPath is best effort only.
+        }
+        return out;
+    }
+
+    private static void addIfAbsent(ArrayList<String> list, String value) {
+        if (value != null && !value.isEmpty() && !list.contains(value)) {
+            list.add(value);
+        }
+    }
+
+    /**
+     * Read back the _DATA column of a MediaStore row.
+     * Used after ContentResolver.update() to learn the real destination path.
+     */
+    private static String queryPathForUri(ContentResolver cr, Uri uri) {
+        if (cr == null || uri == null) {
+            return null;
+        }
+        try {
+            android.database.Cursor c = cr.query(uri,
+                    new String[]{ MediaStore.MediaColumns.DATA }, null, null, null);
+            if (c != null) {
+                try {
+                    if (c.moveToFirst() && !c.isNull(0)) {
+                        return c.getString(0);
+                    }
+                } finally {
+                    c.close();
+                }
+            }
+        } catch (Exception e) {
+            Log.d(TAG, "queryPathForUri: failed for " + uri + ": " + e);
         }
         return null;
     }
@@ -432,7 +494,120 @@ public class CediniaFilePicker {
         launchPicker(activity, false, startPath);
     }
 
+    /** Launch the folder picker for a move destination (no initial path). */
+    public static void pickMoveTargetDirectory(Activity activity) {
+        Log.i(TAG, "pickMoveTargetDirectory called, API=" + Build.VERSION.SDK_INT
+                + " activity=" + (activity == null ? "null" : activity.getClass().getName()));
+        launchMoveTargetPicker(activity, "");
+    }
+
+    /** Launch the folder picker for a move destination starting at startPath. */
+    public static void pickMoveTargetDirectory(Activity activity, String startPath) {
+        Log.i(TAG, "pickMoveTargetDirectory called, API=" + Build.VERSION.SDK_INT
+                + " startPath='" + startPath + "'");
+        launchMoveTargetPicker(activity, startPath);
+    }
+
     // internal
+
+    private static void launchMoveTargetPicker(final Activity activity, final String startPath) {
+        if (activity == null) {
+            Log.e(TAG, "launchMoveTargetPicker: activity is null");
+            onMoveTargetPicked("");
+            return;
+        }
+        try {
+            Log.i(TAG, "launchMoveTargetPicker: launching via CediniaPickerFragment, startPath='"
+                    + startPath + "'");
+            CediniaPickerFragment.launchForMoveTarget(activity, startPath);
+        } catch (Exception e) {
+            // Fallback: manual text entry, so the move sheet is never dead.
+            Log.w(TAG, "launchMoveTargetPicker: Fragment approach failed (" + e
+                    + "), falling back to dialog");
+            showMoveTargetPathDialog(activity, startPath);
+        }
+    }
+
+    /** Text-entry fallback for the move destination when SAF cannot be used. */
+    static void showMoveTargetPathDialog(final Activity activity, final String startPath) {
+        Log.i(TAG, "showMoveTargetPathDialog: startPath='" + startPath + "'");
+        if (activity == null) {
+            onMoveTargetPicked("");
+            return;
+        }
+        activity.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                // Confirm, Cancel and the back key may all fire; only the first
+                // one may reach Rust or the move sheet would report twice.
+                final boolean[] delivered = new boolean[]{false};
+                try {
+                    final EditText et = new EditText(activity);
+                    et.setHint("/storage/emulated/0/Pictures");
+                    et.setSingleLine(true);
+                    if (startPath != null && !startPath.trim().isEmpty()) {
+                        et.setText(startPath.trim());
+                    }
+
+                    LinearLayout layout = new LinearLayout(activity);
+                    layout.setOrientation(LinearLayout.VERTICAL);
+                    int pad = (int)(16 * activity.getResources().getDisplayMetrics().density);
+                    layout.setPadding(pad, pad, pad, pad);
+                    layout.addView(et);
+
+                    new AlertDialog.Builder(activity)
+                        .setTitle("Move destination folder")
+                        .setMessage("Enter a full path to a local folder:")
+                        .setView(layout)
+                        .setPositiveButton("OK", new DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(DialogInterface dialog, int which) {
+                                if (delivered[0]) {
+                                    return;
+                                }
+                                delivered[0] = true;
+                                String path = et.getText().toString().trim();
+                                Log.i(TAG, "showMoveTargetPathDialog confirmed: path='" + path + "'");
+                                if (!path.isEmpty()) {
+                                    onMoveTargetPicked(canonicalPrimaryPath(path));
+                                } else {
+                                    onMoveTargetPicked("");
+                                }
+                            }
+                        })
+                        .setNegativeButton("Cancel", new DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(DialogInterface dialog, int which) {
+                                if (delivered[0]) {
+                                    return;
+                                }
+                                delivered[0] = true;
+                                Log.i(TAG, "showMoveTargetPathDialog: user cancelled");
+                                onMoveTargetPicked("");
+                            }
+                        })
+                        .setOnCancelListener(new DialogInterface.OnCancelListener() {
+                            @Override
+                            public void onCancel(DialogInterface dialog) {
+                                if (delivered[0]) {
+                                    return;
+                                }
+                                delivered[0] = true;
+                                Log.i(TAG, "showMoveTargetPathDialog: dismissed by back key");
+                                onMoveTargetPicked("");
+                            }
+                        })
+                        .show();
+                } catch (Exception e) {
+                    Log.e(TAG, "showMoveTargetPathDialog: failed: " + e);
+                    if (!delivered[0]) {
+                        delivered[0] = true;
+                        onMoveTargetPicked("");
+                    }
+                }
+            }
+        });
+    }
 
     private static void launchPicker(final Activity activity, final boolean isInclude,
                                      final String startPath) {
@@ -514,7 +689,7 @@ public class CediniaFilePicker {
                     onMoveTargetPicked("");
                 } else {
                     persistPermission(activity, treeUri);
-                    String path = resolveTreeUriToPath(treeUri);
+                    String path = canonicalPrimaryPath(resolveTreeUriToPath(treeUri));
                     Log.i(TAG, "handleActivityResult: move target path='" + path + "'");
                     onMoveTargetPicked(path);
                 }
@@ -558,36 +733,85 @@ public class CediniaFilePicker {
     }
 
     /**
+     * Map every flavour of the main shared storage prefix to the canonical
+     * /storage/emulated/0 form that MediaStore stores in its _DATA column.
+     *
+     * Without this the picker returns /sdcard/... while MediaStore has
+     * /storage/emulated/0/..., so the row lookup misses and the move silently
+     * falls back to the plain file API (which is what makes MIUI cloud sync
+     * re-upload the file as a second copy).
+     *
+     * Non-path values (e.g. content:// URIs from third-party providers) are
+     * returned untouched so the Rust side can report a clear error instead of
+     * operating on a mangled string.
+     */
+    static String canonicalPrimaryPath(String path) {
+        if (path == null) {
+            return "";
+        }
+        String p = path.trim().replace('\\', '/');
+        if (!p.startsWith("/")) {
+            return p;
+        }
+        while (p.length() > 1 && p.endsWith("/")) {
+            p = p.substring(0, p.length() - 1);
+        }
+        // Only whole prefixes - never "/sdcard2" or "/storage/self/primaryfoo".
+        if (p.equals("/sdcard") || p.startsWith("/sdcard/")) {
+            p = "/storage/emulated/0" + p.substring("/sdcard".length());
+        } else if (p.equals("/storage/self/primary") || p.startsWith("/storage/self/primary/")) {
+            p = "/storage/emulated/0" + p.substring("/storage/self/primary".length());
+        }
+        return p;
+    }
+
+    /**
      * Best-effort conversion of a SAF tree URI to a filesystem path.
      */
     static String resolveTreeUriToPath(Uri treeUri) {
         Log.d(TAG, "resolveTreeUriToPath: input=" + treeUri);
         try {
-            Uri docUri = DocumentsContract.buildDocumentUriUsingTree(
-                    treeUri,
-                    DocumentsContract.getTreeDocumentId(treeUri));
-            String docId = DocumentsContract.getDocumentId(docUri);
-            Log.d(TAG, "resolveTreeUriToPath: docId=" + docId);
+            String docId = DocumentsContract.getTreeDocumentId(treeUri);
+            Log.d(TAG, "resolveTreeUriToPath: treeDocId=" + docId);
 
             if (docId == null) {
                 return treeUri.toString();
             }
 
-            String[] parts = docId.split(":", 2);
-            if (parts.length < 2) {
+            // Some providers expose a real filesystem path through "raw:".
+            if (docId.startsWith("raw:")) {
+                String raw = docId.substring("raw:".length());
+                Log.i(TAG, "resolveTreeUriToPath: raw docId -> " + raw);
+                return canonicalPrimaryPath(raw);
+            }
+
+            String authority = (treeUri.getAuthority() == null) ? "" : treeUri.getAuthority();
+            if ("com.android.providers.downloads.documents".equals(authority)
+                    && ("downloads".equals(docId) || "msd:downloads".equals(docId))) {
+                return "/storage/emulated/0/Download";
+            }
+
+            int colon = docId.indexOf(':');
+            if (colon < 0) {
                 return treeUri.toString();
             }
 
-            String volume = parts[0];
-            String subPath = parts[1];
+            String volume = docId.substring(0, colon);
+            String subPath = docId.substring(colon + 1);
             String root;
-            if ("primary".equalsIgnoreCase(volume) || "home".equalsIgnoreCase(volume)) {
-                root = "/sdcard";
+            if ("primary".equalsIgnoreCase(volume)) {
+                root = "/storage/emulated/0";
+            } else if ("home".equalsIgnoreCase(volume)) {
+                // DocumentsUI's "home:" tree is the Documents folder on recent
+                // Android releases.
+                root = "/storage/emulated/0/Documents";
             } else {
                 root = "/storage/" + volume;
             }
 
             String result = subPath.isEmpty() ? root : root + "/" + subPath;
+            // Unify the include/exclude results with MediaStore's _DATA format too.
+            result = canonicalPrimaryPath(result);
             Log.i(TAG, "resolveTreeUriToPath: result=" + result);
             return result;
         } catch (Exception e) {
@@ -672,7 +896,10 @@ public class CediniaFilePicker {
             sPending = batch;
         }
 
-        final String targetDir = normalizeDirPath(targetDirAbs);
+        // Unify /sdcard and /storage/self/primary with the /storage/emulated/0
+        // spelling MediaStore uses, so same-directory checks and RELATIVE_PATH
+        // computation cannot disagree with the indexed path.
+        final String targetDir = canonicalPrimaryPath(normalizeDirPath(targetDirAbs));
         new Thread(new Runnable() {
             @Override
             public void run() {
@@ -690,14 +917,17 @@ public class CediniaFilePicker {
     }
 
     /** Validate every source, compute RELATIVE_PATH and split the work into two queues. */
-    private static void prepareBatch(PendingBatch batch, ArrayList<String> paths, String targetDir) {
+    private static void prepareBatch(PendingBatch batch, ArrayList<String> paths, String targetDirRaw) {
+        final String targetDir = canonicalPrimaryPath(targetDirRaw);
         for (String raw : paths) {
             MoveItem it = new MoveItem();
+            // Keep the raw source untouched: the moved-paths report is matched
+            // verbatim against the Rust SESSION/UI model.
             it.srcPath = raw;
             File srcFile = new File(raw);
             it.srcName = srcFile.getName();
             String parent = srcFile.getParent();
-            it.srcParent = (parent == null) ? "" : normalizeDirPath(parent);
+            it.srcParent = (parent == null) ? "" : canonicalPrimaryPath(normalizeDirPath(parent));
             it.targetDir = targetDir;
 
             if (targetDir.isEmpty() || !targetDir.startsWith("/")) {
@@ -717,7 +947,10 @@ public class CediniaFilePicker {
                 continue;
             }
             it.relPath = relativePathFor(targetDir);
-            if (batch.useMediaStore && it.relPath != null) {
+            // Only public media trees accept a MediaStore RELATIVE_PATH update;
+            // asking for consent elsewhere just shows a write dialog that is
+            // then refused, so go straight to the file layer instead.
+            if (batch.useMediaStore && it.relPath != null && isAllowedTargetDir(targetDir)) {
                 Uri uri = queryMediaStoreUri(batch.activity, raw);
                 if (uri != null) {
                     it.hasMediaUri = true;
@@ -735,6 +968,45 @@ public class CediniaFilePicker {
                 + " fileLayer=" + batch.fileQueue.size()
                 + " sameDirSkipped=" + batch.stats.skippedSameDir
                 + " rejected=" + batch.stats.failed);
+    }
+
+    /**
+     * Relocate one MediaStore row in place, avoiding destination name clashes.
+     *
+     * A successful update() already moved the file inside MediaStore's index, so
+     * no media scan may follow - scanning the old path again makes MIUI/cloud
+     * sync treat the move as a deletion plus a new upload.
+     *
+     * @return true when the row was updated. A SecurityException is rethrown so
+     *         the caller can escalate to the single write-consent dialog.
+     */
+    private static boolean tryUpdateMediaStoreItem(PendingBatch batch, ContentResolver cr,
+                                                   Uri uri, MoveItem it) {
+        File dest = uniqueDestFile(new File(it.targetDir), it.srcName);
+        if (dest == null) {
+            Log.w(TAG, "mediaStore move: too many name collisions in " + it.targetDir);
+            return false;
+        }
+        String desiredName = dest.getName();
+        ContentValues cv = new ContentValues();
+        cv.put(MediaStore.MediaColumns.RELATIVE_PATH, it.relPath);
+        cv.put(MediaStore.MediaColumns.DISPLAY_NAME, desiredName);
+        int rows = cr.update(uri, cv, null, null);
+        if (rows <= 0) {
+            Log.w(TAG, "mediaStore update affected 0 rows: " + it.srcPath);
+            return false;
+        }
+        String actual = queryPathForUri(cr, uri);
+        if (actual == null || actual.isEmpty()) {
+            actual = it.targetDir + "/" + desiredName;
+        } else {
+            actual = canonicalPrimaryPath(actual);
+        }
+        it.destPath = actual;
+        batch.stats.moved++;
+        batch.stats.movedSources.add(it.srcPath);
+        Log.i(TAG, "mediaStore move ok: " + it.srcPath + " -> " + it.destPath);
+        return true;
     }
 
     /**
@@ -758,18 +1030,7 @@ public class CediniaFilePicker {
                     MoveItem it = batch.uriItems.get(i);
                     Uri uri = batch.uris.get(i);
                     try {
-                        ContentValues cv = new ContentValues();
-                        cv.put(MediaStore.MediaColumns.RELATIVE_PATH, it.relPath);
-                        cv.put(MediaStore.MediaColumns.DISPLAY_NAME, it.srcName);
-                        int rows = cr.update(uri, cv, null, null);
-                        if (rows > 0) {
-                            it.destPath = it.targetDir + "/" + it.srcName;
-                            batch.stats.moved++;
-                            batch.stats.movedSources.add(it.srcPath);
-                            scanPaths(batch.activity, it.srcPath, it.destPath);
-                            Log.i(TAG, "mediaStore move ok: " + it.srcPath + " -> " + it.destPath);
-                        } else {
-                            Log.w(TAG, "mediaStore update affected 0 rows: " + it.srcPath);
+                        if (!tryUpdateMediaStoreItem(batch, cr, uri, it)) {
                             batch.fileQueue.add(it);
                         }
                     } catch (SecurityException se) {
@@ -865,17 +1126,7 @@ public class CediniaFilePicker {
                         continue;
                     }
                     try {
-                        ContentValues cv = new ContentValues();
-                        cv.put(MediaStore.MediaColumns.RELATIVE_PATH, it.relPath);
-                        cv.put(MediaStore.MediaColumns.DISPLAY_NAME, it.srcName);
-                        int rows = cr.update(uri, cv, null, null);
-                        if (rows > 0) {
-                            it.destPath = it.targetDir + "/" + it.srcName;
-                            batch.stats.moved++;
-                            batch.stats.movedSources.add(it.srcPath);
-                            scanPaths(batch.activity, it.srcPath, it.destPath);
-                        } else {
-                            Log.w(TAG, "post-consent update affected 0 rows: " + it.srcPath);
+                        if (!tryUpdateMediaStoreItem(batch, cr, uri, it)) {
                             batch.fileQueue.add(it);
                         }
                     } catch (IllegalArgumentException | UnsupportedOperationException ue) {

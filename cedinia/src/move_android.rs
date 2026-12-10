@@ -116,6 +116,56 @@ pub(crate) fn join_subfolder(parent: &str, name: &str) -> Result<String, String>
     Ok(format!("{base}/{name}"))
 }
 
+/// Outcome of interpreting the string the Java picker handed back.
+#[cfg(any(target_os = "android", test))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PickedTarget {
+    /// The user dismissed the picker; the previous destination stays active.
+    Cancelled,
+    /// Something was picked but it is not a usable local directory.
+    Unusable,
+    /// A normalised absolute local directory.
+    Usable(String),
+}
+
+/// Map every `/sdcard`-style spelling of shared storage onto
+/// `/storage/emulated/0`, so the value matches MediaStore's `_DATA` column and
+/// the same-directory check cannot be fooled by two spellings of one folder.
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn canonical_primary_storage(path: &str) -> String {
+    const PRIMARY: &str = "/storage/emulated/0";
+    let p = normalize_dir(path);
+    // Whole prefixes only: "/sdcard2" or "/storage/self/primaryfoo" must not match.
+    for alias in ["/sdcard", "/storage/self/primary"] {
+        if p == alias {
+            return PRIMARY.to_string();
+        }
+        if let Some(rest) = p.strip_prefix(alias)
+            && rest.starts_with('/')
+        {
+            return format!("{PRIMARY}{rest}");
+        }
+    }
+    p
+}
+
+/// Interpret the value produced by the SAF tree picker or the text-entry dialog.
+///
+/// Third-party DocumentProviders (cloud drives) return `content://...` which no
+/// local move can target, so those are rejected rather than silently stored as
+/// a destination that every later move would fail on.
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn validate_picked_target(path: &str) -> PickedTarget {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return PickedTarget::Cancelled;
+    }
+    if !trimmed.starts_with('/') {
+        return PickedTarget::Unusable;
+    }
+    PickedTarget::Usable(canonical_primary_storage(trimmed))
+}
+
 /// Compute a destination path that does not collide with an existing file.
 ///
 /// Tries `name.ext`, then `name (1).ext` … `name (999).ext`. Returns `None`
@@ -584,17 +634,31 @@ pub(crate) fn move_batch_fs<F: FnMut(usize)>(paths: &[String], target: &str, mut
 
 /// The SAF picker returned a destination folder (empty string means cancelled).
 #[cfg(target_os = "android")]
+#[expect(clippy::needless_pass_by_value, reason = "the JNI callback hands over an owned String and there is nothing to give back")]
 pub(crate) fn handle_move_target_picked(path: String) {
-    crate::app::with_main_window(|win| {
-        if path.is_empty() {
+    match validate_picked_target(&path) {
+        PickedTarget::Cancelled => {
             // Cancelled: keep whatever destination was already selected.
-            return;
         }
-        // A freshly picked folder becomes the active destination, so the
-        // confirm button immediately targets it.
-        win.global::<AppState>().set_move_last_target(SharedString::from(path));
-        win.global::<AppState>().set_move_status_text(SharedString::default());
-    });
+        PickedTarget::Unusable => {
+            // A third-party DocumentProvider that cannot be mapped to a local
+            // directory (content://...) never becomes a destination - say why
+            // instead of leaving the sheet unchanged with no explanation.
+            crate::app::with_main_window(|win| {
+                win.global::<AppState>()
+                    .set_move_status_text(SharedString::from(crate::flc!("move_error_target_not_local")));
+            });
+        }
+        PickedTarget::Usable(dir) => {
+            // A freshly picked folder becomes the active destination, so the
+            // confirm button immediately targets it.
+            crate::app::with_main_window(move |win| {
+                win.global::<AppState>().set_move_last_target(SharedString::from(dir));
+                win.global::<AppState>().set_move_status_text(SharedString::default());
+                persist_last_target(win);
+            });
+        }
+    }
 }
 
 #[cfg(not(target_os = "android"))]
@@ -876,5 +940,60 @@ mod tests {
         let got = split_joined_paths(&joined);
         assert_eq!(got, vec!["/a/1.jpg".to_string(), "/b/2 3.jpg".to_string()]);
         assert!(split_joined_paths("").is_empty());
+    }
+
+    #[test]
+    fn canonical_primary_storage_unifies_every_spelling() {
+        assert_eq!(canonical_primary_storage("/sdcard"), "/storage/emulated/0");
+        assert_eq!(canonical_primary_storage("/sdcard/"), "/storage/emulated/0");
+        assert_eq!(canonical_primary_storage("/sdcard/DCIM/"), "/storage/emulated/0/DCIM");
+        assert_eq!(canonical_primary_storage("/storage/self/primary"), "/storage/emulated/0");
+        assert_eq!(canonical_primary_storage("/storage/self/primary/Pictures"), "/storage/emulated/0/Pictures");
+        // Already canonical values are untouched.
+        assert_eq!(canonical_primary_storage("/storage/emulated/0/DCIM"), "/storage/emulated/0/DCIM");
+        // Other volumes keep their mount point.
+        assert_eq!(canonical_primary_storage("/storage/FAEB-190A/Photos"), "/storage/FAEB-190A/Photos");
+    }
+
+    #[test]
+    fn canonical_primary_storage_does_not_touch_lookalike_prefixes() {
+        // "/sdcard2" and "/storage/self/primaryx" are different folders.
+        assert_eq!(canonical_primary_storage("/sdcard2"), "/sdcard2");
+        assert_eq!(canonical_primary_storage("/sdcard2/DCIM"), "/sdcard2/DCIM");
+        assert_eq!(canonical_primary_storage("/storage/self/primaryx"), "/storage/self/primaryx");
+    }
+
+    #[test]
+    fn validate_picked_target_treats_empty_as_cancelled() {
+        assert_eq!(validate_picked_target(""), PickedTarget::Cancelled);
+        assert_eq!(validate_picked_target("   "), PickedTarget::Cancelled);
+    }
+
+    #[test]
+    fn validate_picked_target_rejects_non_local_uris() {
+        for uri in [
+            "content://com.android.externalstorage.documents/tree/primary%3ADCIM",
+            "content://com.google.android.apps.docs.storage/document/acc%3D1",
+            "file:///storage/emulated/0/DCIM",
+            "Downloads/Camera",
+        ] {
+            assert_eq!(validate_picked_target(uri), PickedTarget::Unusable, "must reject {uri:?}");
+        }
+    }
+
+    #[test]
+    fn validate_picked_target_normalises_local_paths() {
+        assert_eq!(
+            validate_picked_target("  /sdcard/Pictures/  "),
+            PickedTarget::Usable("/storage/emulated/0/Pictures".to_string())
+        );
+        assert_eq!(
+            validate_picked_target("/storage/emulated/0/DCIM/Camera"),
+            PickedTarget::Usable("/storage/emulated/0/DCIM/Camera".to_string())
+        );
+        assert_eq!(
+            validate_picked_target("/storage/FAEB-190A/Photos"),
+            PickedTarget::Usable("/storage/FAEB-190A/Photos".to_string())
+        );
     }
 }

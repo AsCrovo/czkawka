@@ -341,6 +341,7 @@ move_error_empty_name = 请输入文件夹名称。
 move_error_name_too_long = 文件夹名称过长（最多 128 个字符）。
 move_error_name_reserved = 该名称为系统保留名称。
 move_error_invalid_name = 文件夹名称包含不允许的字符。
+move_error_target_not_local = 该位置不是本地文件夹，请改选本机存储中的目录。
 move_error_create_dir = 无法创建文件夹：{ $error }
 moved_prefix = 已移动
 moved_suffix = 个文件

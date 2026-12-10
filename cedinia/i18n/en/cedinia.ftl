@@ -380,6 +380,7 @@ move_error_empty_name = Enter a folder name.
 move_error_name_too_long = Folder name is too long (max 128 characters).
 move_error_name_reserved = This name is reserved by the system.
 move_error_invalid_name = Folder name contains characters that are not allowed.
+move_error_target_not_local = This location is not a local folder. Pick a folder on the device storage instead.
 move_error_create_dir = Could not create the folder: { $error }
 moved_prefix = Moved
 moved_suffix = files

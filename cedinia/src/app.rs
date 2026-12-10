@@ -34,9 +34,15 @@ thread_local! {
     )>> = const { std::cell::RefCell::new(None) };
 }
 
-/// Main window handle for callbacks that arrive from Java on an arbitrary thread
-/// but are already marshalled onto the Slint event loop.
-static MAIN_WINDOW: std::sync::OnceLock<slint::Weak<MainWindow>> = std::sync::OnceLock::new();
+// Main window handle for callbacks that arrive from Java on an arbitrary thread
+// but are already marshalled onto the Slint event loop.
+//
+// A thread_local cell (not OnceLock) so a recreated Activity / Window replaces
+// the stale weak reference instead of leaving it pointing at a dropped window.
+#[cfg(target_os = "android")]
+thread_local! {
+    static MAIN_WINDOW: std::cell::RefCell<Option<slint::Weak<MainWindow>>> = const { std::cell::RefCell::new(None) };
+}
 
 /// Run `f` with the live main window.
 ///
@@ -44,7 +50,8 @@ static MAIN_WINDOW: std::sync::OnceLock<slint::Weak<MainWindow>> = std::sync::On
 /// `slint::invoke_from_event_loop` and therefore may touch the UI directly.
 #[cfg(target_os = "android")]
 pub(crate) fn with_main_window<F: FnOnce(&MainWindow)>(f: F) {
-    if let Some(weak) = MAIN_WINDOW.get()
+    let weak = MAIN_WINDOW.with(|cell| cell.borrow().clone());
+    if let Some(weak) = weak
         && let Some(win) = weak.upgrade()
     {
         f(&win);
@@ -290,7 +297,8 @@ fn run_app_inner(
 
     let (move_tx, move_rx) = std::sync::mpsc::channel::<crate::move_android::MoveEvent>();
     let move_rx = Rc::new(std::cell::RefCell::new(move_rx));
-    let _ = MAIN_WINDOW.set(window.as_weak());
+    #[cfg(target_os = "android")]
+    MAIN_WINDOW.with(|cell| *cell.borrow_mut() = Some(window.as_weak()));
 
     wire_scan(
         &window,
