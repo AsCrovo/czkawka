@@ -282,6 +282,24 @@ pub(crate) fn translate_items(app: &MainWindow) {
     t.set_compare_res_mismatch_text(flc!("compare_res_mismatch").into());
     t.set_dir_open_folder_text(flc!("dir_open_folder").into());
 
+    // Move to folder
+    t.set_move_title_text(flc!("move_title").into());
+    t.set_move_button_text(flc!("move_button").into());
+    t.set_move_last_target_label_text(flc!("move_last_target_label").into());
+    t.set_move_last_target_none_text(flc!("move_last_target_none").into());
+    t.set_move_use_last_text(flc!("move_use_last").into());
+    t.set_move_pick_folder_text(flc!("move_pick_folder").into());
+    t.set_move_new_subfolder_text(flc!("move_new_subfolder").into());
+    t.set_move_new_subfolder_placeholder_text(flc!("move_new_subfolder_placeholder").into());
+    t.set_move_create_subfolder_text(flc!("move_create_subfolder").into());
+    t.set_move_confirm_text(flc!("move_confirm").into());
+    t.set_move_cancel_text(flc!("move_cancel").into());
+    t.set_move_cloud_risk_warning_text(flc!("move_cloud_risk_warning").into());
+    t.set_move_in_progress_text(flc!("move_in_progress").into());
+    t.set_move_errors_title_text(flc!("move_errors_title").into());
+    t.set_settings_move_use_mediastore_text(flc!("settings_move_use_mediastore").into());
+    t.set_settings_move_use_mediastore_desc_text(flc!("settings_move_use_mediastore_desc").into());
+
     use std::fmt::Debug;
 
     use crate::settings::gui_settings_values::StringComboBoxItem;

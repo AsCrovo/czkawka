@@ -8,6 +8,7 @@ android_bridge! {
 
         static fn pick_include_directory(start_path: &str);
         static fn pick_exclude_directory(start_path: &str);
+        static fn pick_move_target_directory(start_path: &str);
         static fn open_url(url: &str);
         static fn open_file(path: &str);
         static fn open_folder(path: &str);
@@ -17,8 +18,11 @@ android_bridge! {
         static fn release_wake_lock();
         static fn has_storage_permission() -> bool;
         static fn request_storage_permission();
+        static fn move_to_folder(joined_paths: &str, target_dir_abs: &str, use_media_store: bool);
 
         callback fn on_directory_picked(path: String, is_include: bool);
+        callback fn on_move_target_picked(path: String);
+        callback fn on_move_finished(result_payload: String);
     }
 }
 
@@ -29,6 +33,29 @@ pub fn init() {
         })
         .expect("invoke_from_event_loop failed in on_directory_picked");
     });
+    FilePicker::set_on_move_target_picked(|path| {
+        slint::invoke_from_event_loop(move || {
+            crate::move_android::handle_move_target_picked(path);
+        })
+        .expect("invoke_from_event_loop failed in on_move_target_picked");
+    });
+    FilePicker::set_on_move_finished(|payload| {
+        slint::invoke_from_event_loop(move || {
+            crate::move_android::handle_move_finished(payload);
+        })
+        .expect("invoke_from_event_loop failed in on_move_finished");
+    });
+}
+
+/// Open the SAF folder picker dedicated to choosing a move destination.
+pub fn launch_pick_move_target(start_path: &str) {
+    FilePicker::pick_move_target_directory(start_path).log_err("pick_move_target_directory");
+}
+
+/// Kick off a batch move on the Java side. `paths` are absolute file paths.
+pub fn move_to_folder(paths: &[String], target_dir: &str, use_media_store: bool) {
+    let joined = paths.join("\u{1}");
+    FilePicker::move_to_folder(&joined, target_dir, use_media_store).log_err("move_to_folder");
 }
 
 pub fn launch_pick_directory(is_include: bool, start_path: &str) {

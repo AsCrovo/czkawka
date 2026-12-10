@@ -10,6 +10,7 @@ import { ContextMenuSheet } from "../components/context_menu_sheet.slint";
 import { ScanFab } from "../components/scan_fab.slint";
 import { EmptyState } from "../components/empty_state.slint";
 import { ScrimDialog } from "../components/scrim_dialog.slint";
+import { MoveTargetSheet } from "../components/move_target_sheet.slint";
 import { SelectionMenuSheet } from "../components/selection_menu_sheet.slint";
 import { DeselectionMenuSheet } from "../components/deselection_menu_sheet.slint";
 import { ListView } from "std-widgets.slint";
@@ -21,6 +22,7 @@ export component ResultsList {
     in property <bool>        can_delete: true;
     in property <bool>        can_rename: false;
     in property <bool>        can_clean_exif: false;
+    in property <bool>        can_move: false;
 
     in property <bool>        is_grouped: false;
 
@@ -77,6 +79,14 @@ export component ResultsList {
                     bg: CediniaColors.accent_muted;
                     fg: CediniaColors.accent_light;
                     clicked => { AppState.rename_selected(); }
+                }
+
+                if root.can_move && AppState.selected_count > 0 : TouchButton {
+                    label: Translations.move_button_text;
+                    min_h: 36px;
+                    bg: CediniaColors.accent_muted;
+                    fg: CediniaColors.accent_light;
+                    clicked => { AppState.request_move(); }
                 }
 
                 if AppState.selected_count > 0 : StatusChip {
@@ -339,5 +349,85 @@ export component ResultsList {
         x: root.width - self.width - 16px;
         y: root.height - self.height - 16px;
         z: 20;
+    }
+
+
+    // ---- Move to folder ----
+    if AppState.move_sheet_visible : MoveTargetSheet {
+        x: 0; y: 0;
+        width: root.width;
+        height: root.height;
+        z: 45;
+        closed => { AppState.cancel_move(); }
+    }
+
+
+    if AppState.move_in_progress : ScrimDialog {
+        x: 0; y: 0;
+        width: root.width;
+        height: root.height;
+        z: 46;
+        strong_scrim: true;
+        dismissible: false;
+        card_max_width: 340px;
+        side_margin: 32px;
+        card_radius: 14px;
+        card_spacing: 14px;
+        shadow_color: CediniaColors.shadow_xl;
+
+        Text {
+            text: Translations.move_in_progress_text;
+            color: CediniaColors.text_primary;
+            font-size: Fonts.title;
+            font-weight: Fonts.semibold;
+            horizontal-alignment: TextHorizontalAlignment.center;
+        }
+
+        Text {
+            text: AppState.move_progress_text;
+            color: CediniaColors.text_secondary;
+            font-size: Fonts.body_lg;
+            horizontal-alignment: TextHorizontalAlignment.center;
+        }
+    }
+
+
+    if AppState.move_errors_visible : ScrimDialog {
+        x: 0; y: 0;
+        width: root.width;
+        height: root.height;
+        z: 47;
+        strong_scrim: true;
+        dismissible: false;
+        card_max_width: 400px;
+        side_margin: 32px;
+        card_radius: 14px;
+        card_padding: 20px;
+        card_spacing: 12px;
+        shadow_color: CediniaColors.shadow_xl;
+
+        Text {
+            text: Translations.move_errors_title_text;
+            color: CediniaColors.warning;
+            font-size: Fonts.label_lg;
+            font-weight: Fonts.semibold;
+            wrap: TextWrap.word-wrap;
+            horizontal-alignment: TextHorizontalAlignment.center;
+        }
+
+        Text {
+            text: AppState.move_errors_text;
+            color: CediniaColors.text_secondary;
+            font-size: Fonts.caption;
+            wrap: TextWrap.word-wrap;
+        }
+
+        TouchButton {
+            label: Translations.ok_text;
+            min_h: 44px;
+            bg: CediniaColors.bg_surface;
+            fg: CediniaColors.text_secondary;
+            clicked => { AppState.dismiss_move_errors(); }
+        }
     }
 }

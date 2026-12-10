@@ -11,6 +11,7 @@ mod file_actions;
 mod file_picker_android;
 pub mod localizer_cedinia;
 mod model;
+mod move_android;
 mod notifications;
 mod scan_runner;
 mod scanners;

@@ -80,61 +80,84 @@ pub(crate) fn build_gallery_groups(items: &[FileItem], placeholder: &slint::Imag
 }
 
 pub(crate) fn rebuild_similar_images_after_delete(win: &MainWindow, deleted: &std::collections::HashSet<String>) {
-    let groups = win.get_similar_images_groups();
-    let mut new_groups: Vec<SimilarGroupCard> = Vec::new();
-    let mut new_flat: Vec<FileEntry> = Vec::new();
+    rebuild_similar_images_pruning(win, deleted);
+}
 
-    for gi in 0..groups.row_count() {
-        if let Some(group) = groups.row_data(gi) {
-            let surviving: Vec<_> = (0..group.items.row_count())
-                .filter_map(|ii| group.items.row_data(ii))
-                .filter(|item| !deleted.contains(item.full_path.as_str()))
-                .map(|mut item| {
-                    item.checked = false;
-                    item
-                })
-                .collect();
+/// Prune the gallery after a move. Identical bookkeeping to deletion: the moved
+/// images no longer live at their old path, so they must leave both models.
+pub(crate) fn rebuild_similar_images_after_move(win: &MainWindow, moved: &std::collections::HashSet<String>) {
+    rebuild_similar_images_pruning(win, moved);
+}
 
-            if surviving.is_empty() {
-                continue;
-            }
-
-            new_flat.push(FileEntry {
-                checked: false,
-                is_header: true,
-                is_reference: false,
-                val_str: ModelRc::new(VecModel::from(vec![
-                    group.label.clone(),
-                    SharedString::default(),
-                    SharedString::default(),
-                    SharedString::default(),
-                ])),
-                val_int: ModelRc::new(VecModel::from(Vec::new())),
-            });
-
-            let mut final_items: Vec<SimilarImageItem> = Vec::new();
-            for mut item in surviving {
-                item.flat_idx = new_flat.len() as i32;
-                new_flat.push(FileEntry {
-                    checked: false,
-                    is_header: false,
-                    is_reference: false,
-                    val_str: item.val_str.clone(),
-                    val_int: ModelRc::new(VecModel::from(Vec::new())),
-                });
-                final_items.push(item);
-            }
-
-            new_groups.push(SimilarGroupCard {
-                label: group.label,
-                items: ModelRc::new(VecModel::from(final_items)),
-            });
-        }
-    }
+/// Drop every image whose full path is in `removed` from the gallery groups and
+/// the flat list model, and discard groups that can no longer be compared.
+fn rebuild_similar_images_pruning(win: &MainWindow, removed: &std::collections::HashSet<String>) {
+    let groups: Vec<SimilarGroupCard> = win.get_similar_images_groups().iter().collect();
+    let (new_groups, new_flat) = prune_gallery_groups(&groups, removed);
 
     win.set_similar_images_model(ModelRc::new(VecModel::from(new_flat)));
     win.set_similar_images_groups(ModelRc::new(VecModel::from(new_groups)));
     win.global::<AppState>().set_selected_count(0);
+}
+
+/// Pure core of the gallery rebuild: returns the surviving groups plus the
+/// flattened list model that mirrors them.
+///
+/// A group that keeps fewer than two images is dropped entirely. Keeping a lone
+/// image produced a one-item "similar group" card that could not be compared and
+/// could never be cleaned up from the gallery - the bug this fixes.
+pub(crate) fn prune_gallery_groups(groups: &[SimilarGroupCard], removed: &std::collections::HashSet<String>) -> (Vec<SimilarGroupCard>, Vec<FileEntry>) {
+    let mut new_groups: Vec<SimilarGroupCard> = Vec::new();
+    let mut new_flat: Vec<FileEntry> = Vec::new();
+
+    for group in groups {
+        let surviving: Vec<SimilarImageItem> = group
+            .items
+            .iter()
+            .filter(|item| !removed.contains(item.full_path.as_str()))
+            .map(|mut item| {
+                item.checked = false;
+                item
+            })
+            .collect();
+
+        if surviving.len() < 2 {
+            continue;
+        }
+
+        new_flat.push(FileEntry {
+            checked: false,
+            is_header: true,
+            is_reference: false,
+            val_str: ModelRc::new(VecModel::from(vec![
+                group.label.clone(),
+                SharedString::default(),
+                SharedString::default(),
+                SharedString::default(),
+            ])),
+            val_int: ModelRc::new(VecModel::from(Vec::new())),
+        });
+
+        let mut final_items: Vec<SimilarImageItem> = Vec::new();
+        for mut item in surviving {
+            item.flat_idx = new_flat.len() as i32;
+            new_flat.push(FileEntry {
+                checked: false,
+                is_header: false,
+                is_reference: false,
+                val_str: item.val_str.clone(),
+                val_int: ModelRc::new(VecModel::from(Vec::new())),
+            });
+            final_items.push(item);
+        }
+
+        new_groups.push(SimilarGroupCard {
+            label: group.label.clone(),
+            items: ModelRc::new(VecModel::from(final_items)),
+        });
+    }
+
+    (new_groups, new_flat)
 }
 
 #[cfg(test)]
@@ -214,6 +237,114 @@ mod tests {
     fn toggle_row_out_of_bounds_panics() {
         let model = make_model(vec![make_entry(false, false, false)]);
         toggle_row(&model, 99);
+    }
+
+    fn make_group_item(full_path: &str, flat_idx: i32) -> SimilarImageItem {
+        let name = full_path.rsplit('/').next().unwrap_or(full_path);
+        SimilarImageItem {
+            full_path: SharedString::from(full_path),
+            name: SharedString::from(name),
+            size: SharedString::from("1 KB"),
+            val_str: ModelRc::new(VecModel::from(vec![
+                SharedString::from(name),
+                SharedString::from("/dir"),
+                SharedString::from("1 KB"),
+                SharedString::default(),
+            ])),
+            flat_idx,
+            thumbnail: slint::Image::default(),
+            checked: true,
+            is_reference: false,
+        }
+    }
+
+    fn make_group(label: &str, paths: &[&str]) -> SimilarGroupCard {
+        let items: Vec<SimilarImageItem> = paths
+            .iter()
+            .enumerate()
+            .map(|(i, p)| make_group_item(p, i as i32))
+            .collect();
+        SimilarGroupCard {
+            label: SharedString::from(label),
+            items: ModelRc::new(VecModel::from(items)),
+        }
+    }
+
+    fn set_of(paths: &[&str]) -> std::collections::HashSet<String> {
+        paths.iter().map(|p| (*p).to_string()).collect()
+    }
+
+    #[test]
+    fn prune_keeps_group_with_two_survivors() {
+        let groups = vec![make_group("g1", &["/a/1.jpg", "/a/2.jpg", "/a/3.jpg"])];
+        let (out_groups, out_flat) = prune_gallery_groups(&groups, &set_of(&["/a/3.jpg"]));
+        assert_eq!(out_groups.len(), 1);
+        assert_eq!(out_groups[0].items.row_count(), 2);
+        // 1 header + 2 images
+        assert_eq!(out_flat.len(), 3);
+        assert!(out_flat[0].is_header);
+        assert!(!out_flat[1].is_header);
+    }
+
+    #[test]
+    fn prune_drops_group_left_with_one_image() {
+        // Regression guard: the old `surviving.is_empty()` check let a single
+        // orphan image survive as a one-item group that could never be cleaned up.
+        let groups = vec![make_group("g1", &["/a/1.jpg", "/a/2.jpg"])];
+        let (out_groups, out_flat) = prune_gallery_groups(&groups, &set_of(&["/a/2.jpg"]));
+        assert!(out_groups.is_empty(), "one-image group must be dropped");
+        assert!(out_flat.is_empty(), "flat model must not keep an orphan");
+    }
+
+    #[test]
+    fn prune_drops_fully_deleted_group() {
+        let groups = vec![make_group("g1", &["/a/1.jpg", "/a/2.jpg"])];
+        let (out_groups, out_flat) = prune_gallery_groups(&groups, &set_of(&["/a/1.jpg", "/a/2.jpg"]));
+        assert!(out_groups.is_empty());
+        assert!(out_flat.is_empty());
+    }
+
+    #[test]
+    fn prune_keeps_untouched_groups() {
+        let groups = vec![
+            make_group("g1", &["/a/1.jpg", "/a/2.jpg"]),
+            make_group("g2", &["/b/1.jpg", "/b/2.jpg", "/b/3.jpg"]),
+        ];
+        let (out_groups, out_flat) = prune_gallery_groups(&groups, &set_of(&["/a/1.jpg"]));
+        assert_eq!(out_groups.len(), 1);
+        assert_eq!(out_groups[0].label.as_str(), "g2");
+        // 1 header + 3 images
+        assert_eq!(out_flat.len(), 4);
+    }
+
+    #[test]
+    fn prune_reassigns_flat_idx_contiguously() {
+        let groups = vec![
+            make_group("g1", &["/a/1.jpg", "/a/2.jpg", "/a/3.jpg"]),
+            make_group("g2", &["/b/1.jpg", "/b/2.jpg"]),
+        ];
+        let (out_groups, out_flat) = prune_gallery_groups(&groups, &set_of(&["/a/2.jpg"]));
+        assert_eq!(out_groups.len(), 2);
+        // Every item's flat_idx must point at its own row in the flat model.
+        for g in &out_groups {
+            for ii in 0..g.items.row_count() {
+                let item = g.items.row_data(ii).unwrap();
+                let row = &out_flat[item.flat_idx as usize];
+                assert!(!row.is_header);
+                assert_eq!(row.val_str.row_data(0).unwrap().as_str(), item.name.as_str());
+            }
+        }
+    }
+
+    #[test]
+    fn prune_clears_checked_flags() {
+        let groups = vec![make_group("g1", &["/a/1.jpg", "/a/2.jpg", "/a/3.jpg"])];
+        let (out_groups, out_flat) = prune_gallery_groups(&groups, &set_of(&["/a/1.jpg"]));
+        assert_eq!(out_groups[0].items.row_count(), 2);
+        for ii in 0..out_groups[0].items.row_count() {
+            assert!(!out_groups[0].items.row_data(ii).unwrap().checked);
+        }
+        assert!(out_flat.iter().all(|e| !e.checked));
     }
 
     #[test]

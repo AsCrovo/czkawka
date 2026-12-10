@@ -297,8 +297,7 @@ export global Translations {
     in-out property <string> licenses_popup_title_text:     "Third-party Licenses";
 
     // Image Compare
-    in-out property <string> compare_label_text:            "Compare";
-    in-out property <string> compare_loading_text:          "Loading images...";
+    in-out property <string> compare_label_text:            "Compare";    in-out property <string> compare_loading_text:          "Loading images...";
     in-out property <string> compare_cancelling_text:       "Cancelling...";
     in-out property <string> compare_computing_text:        "Computing diff...";
     in-out property <string> compare_mode_normal_text:      "Side";
@@ -306,4 +305,25 @@ export global Translations {
     in-out property <string> compare_mode_overlay_text:     "Overlay";
     in-out property <string> compare_mode_diff_text:        "Diff";
     in-out property <string> compare_res_mismatch_text:     "Different resolutions - diff may be inaccurate";
+
+    // ---- Move to folder ----
+    in-out property <string> move_title_text:                "Move files";
+    in-out property <string> move_button_text:               "Move";
+    in-out property <string> move_selected_count_text:       "Selected: 0";
+    in-out property <string> move_last_target_label_text:    "Last destination";
+    in-out property <string> move_last_target_none_text:     "No destination chosen yet";
+    in-out property <string> move_use_last_text:             "Use this folder";
+    in-out property <string> move_pick_folder_text:          "Choose another folder";
+    in-out property <string> move_new_subfolder_text:        "New subfolder";
+    in-out property <string> move_new_subfolder_placeholder_text: "Folder name";
+    in-out property <string> move_create_subfolder_text:     "Create";
+    in-out property <string> move_confirm_text:              "Move here";
+    in-out property <string> move_cancel_text:               "Cancel";
+    in-out property <string> move_emptied_groups_warning_text: "Warning: groups left with fewer than 2 images will be removed from the results.";
+    in-out property <string> move_cloud_risk_warning_text:   "MediaStore is off: files are moved with the plain file API. Cloud sync (e.g. Xiaomi Gallery) may re-download the originals and create duplicates.";
+    in-out property <string> move_in_progress_text:          "Moving files...";
+    in-out property <string> move_errors_title_text:         "Failed to move some files:";
+    in-out property <string> move_no_target_text:            "Choose a destination folder first.";
+    in-out property <string> settings_move_use_mediastore_text:      "Use MediaStore when moving";
+    in-out property <string> settings_move_use_mediastore_desc_text: "Atomic move that stays in sync with the gallery, so cloud sync does not re-upload moved files as duplicates.";
 }

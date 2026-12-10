@@ -8,19 +8,34 @@
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ContentResolver;
+import android.content.ContentValues;
+import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.content.IntentSender;
 import android.content.pm.PackageManager;
+import android.media.MediaScannerConnection;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
 import android.os.PowerManager;
 import android.provider.DocumentsContract;
+import android.provider.MediaStore;
 import android.provider.Settings;
 import android.util.Log;
 import android.view.View;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Set;
 
 public class CediniaFilePicker {
     private static final String TAG = "CediniaFilePicker";
@@ -28,6 +43,14 @@ public class CediniaFilePicker {
     // Request codes used with startActivityForResult (CediniaActivity path)
     static final int REQ_INCLUDE = 0x4345_0001;
     static final int REQ_EXCLUDE = 0x4345_0002;
+    // Dedicated code for "pick a move destination folder".  Kept separate from
+    // include/exclude so a move target can never be mistaken for a scan directory.
+    static final int REQ_MOVE_TARGET = 0x4345_0003;
+
+    // Field / record separators for the move result payload sent back to Rust.
+    // Chosen so that paths (which may contain spaces, newlines, unicode) survive.
+    private static final char SEP_FIELD = '\u0001';
+    private static final char SEP_RECORD = '\u0002';
 
     // WakeLock held during scanning so Android does not throttle the process
     private static PowerManager.WakeLock sWakeLock = null;
@@ -483,6 +506,25 @@ public class CediniaFilePicker {
         Log.i(TAG, "handleActivityResult: requestCode=0x" + Integer.toHexString(requestCode)
                 + " resultCode=" + resultCode + " data=" + data);
 
+        if (requestCode == REQ_MOVE_TARGET) {
+            if (resultCode == Activity.RESULT_OK && data != null) {
+                Uri treeUri = data.getData();
+                if (treeUri == null) {
+                    Log.w(TAG, "handleActivityResult: move target tree URI is null");
+                    onMoveTargetPicked("");
+                } else {
+                    persistPermission(activity, treeUri);
+                    String path = resolveTreeUriToPath(treeUri);
+                    Log.i(TAG, "handleActivityResult: move target path='" + path + "'");
+                    onMoveTargetPicked(path);
+                }
+            } else {
+                Log.i(TAG, "handleActivityResult: move target picker cancelled");
+                onMoveTargetPicked("");
+            }
+            return;
+        }
+
         if (requestCode != REQ_INCLUDE && requestCode != REQ_EXCLUDE) {
             Log.d(TAG, "handleActivityResult: not our request, ignoring");
             return;
@@ -554,11 +596,575 @@ public class CediniaFilePicker {
         }
     }
 
-    // native callback registered by Rust via register_native_methods
+    // ------------------------------------------------------------------
+    // Move to folder (Similar Images "move" feature, plan 3)
+    //
+    // Primary path  : MediaStore ContentResolver.update(RELATIVE_PATH, DISPLAY_NAME).
+    //                 This is an atomic re-index, not a delete+create, so cloud-sync
+    //                 providers (e.g. Xiaomi Gallery) do not see the file vanish and
+    //                 re-upload a second copy from the cloud.
+    // Fallback path : hardened java.io move - renameTo, else stream-copy with a
+    //                 byte-length check before the source is deleted.
+    // ------------------------------------------------------------------
+
+    /** One file scheduled for a move. */
+    private static final class MoveItem {
+        String srcPath;
+        String srcName;
+        String srcParent;
+        String targetDir;
+        String relPath;        // MediaStore RELATIVE_PATH, e.g. "Pictures/Sorted/"
+        String destPath;       // filled in once the move actually happened
+        boolean hasMediaUri;   // a MediaStore row was found for this source
+    }
+
+    /** Aggregated outcome of one batch. */
+    private static final class MoveStats {
+        int moved;
+        int failed;
+        int skippedSameDir;
+        boolean cancelled;
+        final ArrayList<String> movedSources = new ArrayList<String>();
+        final ArrayList<String> errors = new ArrayList<String>();
+    }
+
+    /** An in-flight batch, possibly paused while the write-consent dialog is shown. */
+    private static final class PendingBatch {
+        Activity activity;
+        boolean useMediaStore;
+        final ArrayList<MoveItem> items = new ArrayList<MoveItem>();
+        final ArrayList<Uri> uris = new ArrayList<Uri>();   // parallel to items-with-uri
+        final ArrayList<MoveItem> uriItems = new ArrayList<MoveItem>();
+        final ArrayList<MoveItem> fileQueue = new ArrayList<MoveItem>();
+        final MoveStats stats = new MoveStats();
+    }
+
+    private static final Object MOVE_LOCK = new Object();
+    /** Only one move batch may be waiting for the consent dialog at a time. */
+    private static volatile PendingBatch sPending = null;
+
+    /**
+     * Move {@code joinedPaths} (separated by '\u0001') into {@code targetDirAbs}.
+     * Returns immediately; the outcome arrives through
+     * {@link #onMoveFinished(String)} on the Rust side.
+     */
+    public static void moveToFolder(final Activity activity, final String joinedPaths,
+                                    final String targetDirAbs, final boolean useMediaStore) {
+        if (activity == null) {
+            Log.e(TAG, "moveToFolder: activity is null");
+            return;
+        }
+        final ArrayList<String> paths = new ArrayList<String>();
+        if (joinedPaths != null && !joinedPaths.isEmpty()) {
+            for (String p : joinedPaths.split("\u0001")) {
+                if (p != null && !p.isEmpty()) {
+                    paths.add(p);
+                }
+            }
+        }
+        Log.i(TAG, "moveToFolder: count=" + paths.size() + " target='" + targetDirAbs
+                + "' useMediaStore=" + useMediaStore);
+
+        final PendingBatch batch = new PendingBatch();
+        batch.activity = activity;
+        batch.useMediaStore = useMediaStore;
+        synchronized (MOVE_LOCK) {
+            sPending = batch;
+        }
+
+        final String targetDir = normalizeDirPath(targetDirAbs);
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    prepareBatch(batch, paths, targetDir);
+                    applyMediaStoreBatch(batch);
+                } catch (Throwable t) {
+                    Log.e(TAG, "moveToFolder: prepare failed: " + t);
+                    batch.stats.errors.add("prepare: " + t);
+                    batch.stats.failed += Math.max(1, batch.items.size());
+                    finishBatch(batch);
+                }
+            }
+        }, "cedinia-move-prepare").start();
+    }
+
+    /** Validate every source, compute RELATIVE_PATH and split the work into two queues. */
+    private static void prepareBatch(PendingBatch batch, ArrayList<String> paths, String targetDir) {
+        for (String raw : paths) {
+            MoveItem it = new MoveItem();
+            it.srcPath = raw;
+            File srcFile = new File(raw);
+            it.srcName = srcFile.getName();
+            String parent = srcFile.getParent();
+            it.srcParent = (parent == null) ? "" : normalizeDirPath(parent);
+            it.targetDir = targetDir;
+
+            if (targetDir.isEmpty() || !targetDir.startsWith("/")) {
+                batch.stats.failed++;
+                batch.stats.errors.add(raw + "\n  invalid target directory: '" + targetDir + "'");
+                continue;
+            }
+            if (it.srcParent.equals(targetDir)) {
+                // Never treat a same-directory move as a rename/overwrite.
+                batch.stats.skippedSameDir++;
+                batch.stats.errors.add(raw + "\n  already in the target directory");
+                continue;
+            }
+            if (!isSameVolume(raw, targetDir)) {
+                batch.items.add(it);
+                batch.fileQueue.add(it);
+                continue;
+            }
+            it.relPath = relativePathFor(targetDir);
+            if (batch.useMediaStore && it.relPath != null) {
+                Uri uri = queryMediaStoreUri(batch.activity, raw);
+                if (uri != null) {
+                    it.hasMediaUri = true;
+                    batch.items.add(it);
+                    batch.uris.add(uri);
+                    batch.uriItems.add(it);
+                    continue;
+                }
+                Log.d(TAG, "prepareBatch: no MediaStore row, file layer: " + raw);
+            }
+            batch.items.add(it);
+            batch.fileQueue.add(it);
+        }
+        Log.i(TAG, "prepareBatch: mediaCandidates=" + batch.uris.size()
+                + " fileLayer=" + batch.fileQueue.size()
+                + " sameDirSkipped=" + batch.stats.skippedSameDir
+                + " rejected=" + batch.stats.failed);
+    }
+
+    /**
+     * Try to relocate every MediaStore-backed item with ContentResolver.update().
+     * The first SecurityException escalates the whole remaining batch to a single
+     * MediaStore.createWriteRequest() consent dialog.
+     */
+    private static void applyMediaStoreBatch(final PendingBatch batch) {
+        if (batch.uris.isEmpty()) {
+            runFileLayer(batch);
+            return;
+        }
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final ContentResolver cr = batch.activity.getContentResolver();
+                IntentSender fallbackSender = null;
+                boolean needsConsent = false;
+
+                for (int i = 0; i < batch.uris.size(); i++) {
+                    MoveItem it = batch.uriItems.get(i);
+                    Uri uri = batch.uris.get(i);
+                    try {
+                        ContentValues cv = new ContentValues();
+                        cv.put(MediaStore.MediaColumns.RELATIVE_PATH, it.relPath);
+                        cv.put(MediaStore.MediaColumns.DISPLAY_NAME, it.srcName);
+                        int rows = cr.update(uri, cv, null, null);
+                        if (rows > 0) {
+                            it.destPath = it.targetDir + "/" + it.srcName;
+                            batch.stats.moved++;
+                            batch.stats.movedSources.add(it.srcPath);
+                            scanPaths(batch.activity, it.srcPath, it.destPath);
+                            Log.i(TAG, "mediaStore move ok: " + it.srcPath + " -> " + it.destPath);
+                        } else {
+                            Log.w(TAG, "mediaStore update affected 0 rows: " + it.srcPath);
+                            batch.fileQueue.add(it);
+                        }
+                    } catch (SecurityException se) {
+                        // Covers RecoverableSecurityException on API 29.
+                        Log.i(TAG, "mediaStore update needs consent: " + se.getClass().getName());
+                        needsConsent = true;
+                        if (Build.VERSION.SDK_INT == 29
+                                && se instanceof android.app.RecoverableSecurityException) {
+                            fallbackSender = ((android.app.RecoverableSecurityException) se)
+                                    .getUserAction().getActionIntent().getIntentSender();
+                        }
+                        break;
+                    } catch (IllegalArgumentException | UnsupportedOperationException ue) {
+                        Log.w(TAG, "mediaStore update unsupported for " + it.srcPath + ": " + ue);
+                        batch.fileQueue.add(it);
+                    } catch (Exception e) {
+                        Log.w(TAG, "mediaStore update failed for " + it.srcPath + ": " + e);
+                        batch.fileQueue.add(it);
+                    }
+                }
+
+                if (!needsConsent) {
+                    batch.uris.clear();
+                    batch.uriItems.clear();
+                    runFileLayer(batch);
+                    return;
+                }
+
+                // One dialog for everything still pending in the MediaStore lane.
+                // Items that merely failed with 0 rows are retried through MediaStore
+                // first, so they must leave the file-layer queue to avoid moving twice.
+                ArrayList<Uri> remainingUris = new ArrayList<Uri>();
+                ArrayList<MoveItem> remainingItems = new ArrayList<MoveItem>();
+                for (int i = 0; i < batch.uris.size(); i++) {
+                    MoveItem it = batch.uriItems.get(i);
+                    if (it.destPath != null) {
+                        continue;
+                    }
+                    remainingUris.add(batch.uris.get(i));
+                    remainingItems.add(it);
+                    batch.fileQueue.remove(it);
+                }
+                batch.uris.clear();
+                batch.uris.addAll(remainingUris);
+                batch.uriItems.clear();
+                batch.uriItems.addAll(remainingItems);
+
+                Log.i(TAG, "applyMediaStoreBatch: asking consent for "
+                        + remainingUris.size() + " uri(s)");
+                CediniaWriteRequestFragment.launch(batch.activity, remainingUris, fallbackSender);
+            }
+        }, "cedinia-move-mediastore").start();
+    }
+
+    /**
+     * Called by CediniaWriteRequestFragment once the system consent dialog closes.
+     * RESULT_OK -> apply the batch with ContentResolver.update on a worker thread.
+     * Anything else -> the user declined: abort, never silently fall back to file moves.
+     */
+    public static void handleWriteRequestResult(Activity activity, int requestCode,
+                                                int resultCode, Intent data) {
+        if (requestCode != CediniaWriteRequestFragment.REQ_WRITE_REQUEST) {
+            return;
+        }
+        final PendingBatch batch;
+        synchronized (MOVE_LOCK) {
+            batch = sPending;
+        }
+        if (batch == null) {
+            Log.w(TAG, "handleWriteRequestResult: no pending batch");
+            return;
+        }
+        if (resultCode != Activity.RESULT_OK) {
+            Log.i(TAG, "handleWriteRequestResult: user declined write access - aborting");
+            batch.stats.cancelled = true;
+            batch.stats.failed += batch.uris.size();
+            batch.uris.clear();
+            batch.uriItems.clear();
+            batch.fileQueue.clear();
+            finishBatch(batch);
+            return;
+        }
+
+        Log.i(TAG, "handleWriteRequestResult: granted for " + batch.uris.size() + " uri(s)");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                ContentResolver cr = batch.activity.getContentResolver();
+                for (int i = 0; i < batch.uris.size(); i++) {
+                    Uri uri = batch.uris.get(i);
+                    MoveItem it = batch.uriItems.get(i);
+                    if (it.destPath != null) {
+                        continue;
+                    }
+                    try {
+                        ContentValues cv = new ContentValues();
+                        cv.put(MediaStore.MediaColumns.RELATIVE_PATH, it.relPath);
+                        cv.put(MediaStore.MediaColumns.DISPLAY_NAME, it.srcName);
+                        int rows = cr.update(uri, cv, null, null);
+                        if (rows > 0) {
+                            it.destPath = it.targetDir + "/" + it.srcName;
+                            batch.stats.moved++;
+                            batch.stats.movedSources.add(it.srcPath);
+                            scanPaths(batch.activity, it.srcPath, it.destPath);
+                        } else {
+                            Log.w(TAG, "post-consent update affected 0 rows: " + it.srcPath);
+                            batch.fileQueue.add(it);
+                        }
+                    } catch (IllegalArgumentException | UnsupportedOperationException ue) {
+                        Log.w(TAG, "post-consent update unsupported: " + it.srcPath + " - " + ue);
+                        batch.fileQueue.add(it);
+                    } catch (Exception e) {
+                        Log.w(TAG, "post-consent update failed: " + it.srcPath + " - " + e);
+                        batch.fileQueue.add(it);
+                    }
+                }
+                batch.uris.clear();
+                batch.uriItems.clear();
+                runFileLayer(batch);
+            }
+        }, "cedinia-move-post-consent").start();
+    }
+
+    /** Hardened java.io fallback for anything MediaStore could not relocate. */
+    private static void runFileLayer(PendingBatch batch) {
+        for (MoveItem it : batch.fileQueue) {
+            if (it.destPath != null) {
+                continue;
+            }
+            String err = moveFileHardened(batch.activity, it.srcPath, it.targetDir);
+            if (err == null) {
+                batch.stats.moved++;
+                batch.stats.movedSources.add(it.srcPath);
+            } else {
+                batch.stats.failed++;
+                batch.stats.errors.add(it.srcPath + "\n  " + err);
+            }
+        }
+        batch.fileQueue.clear();
+        finishBatch(batch);
+    }
+
+    /**
+     * Move a single file with the plain file API.
+     * renameTo -> stream copy preserving lastModified -> verify byte length -> delete source.
+     * Returns null on success, or an error message.
+     */
+    private static String moveFileHardened(Activity activity, String srcPath, String targetDir) {
+        File src = new File(srcPath);
+        if (!src.exists()) {
+            return "source does not exist";
+        }
+        if (!src.isFile()) {
+            return "source is not a regular file";
+        }
+        File dir = new File(targetDir);
+        if (!dir.isDirectory() && !dir.mkdirs()) {
+            return "cannot create target directory: " + targetDir;
+        }
+
+        File dest = uniqueDestFile(dir, src.getName());
+        if (dest == null) {
+            return "too many name collisions in " + targetDir;
+        }
+
+        if (src.renameTo(dest)) {
+            scanPaths(activity, srcPath, dest.getAbsolutePath());
+            return null;
+        }
+
+        long srcLen = src.length();
+        long srcMod = src.lastModified();
+        InputStream in = null;
+        OutputStream out = null;
+        try {
+            in = new FileInputStream(src);
+            out = new FileOutputStream(dest);
+            byte[] buf = new byte[64 * 1024];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                out.write(buf, 0, n);
+            }
+            out.flush();
+        } catch (Exception e) {
+            closeQuietly(in);
+            closeQuietly(out);
+            // Never leave a truncated image behind.
+            if (!dest.delete()) {
+                Log.w(TAG, "moveFileHardened: could not remove partial file " + dest);
+            }
+            return "copy failed: " + e;
+        } finally {
+            closeQuietly(in);
+            closeQuietly(out);
+        }
+
+        long destLen = dest.length();
+        if (destLen != srcLen) {
+            if (!dest.delete()) {
+                Log.w(TAG, "moveFileHardened: could not remove size-mismatched file " + dest);
+            }
+            return "size mismatch after copy (" + destLen + " != " + srcLen + ")";
+        }
+        if (srcMod > 0 && !dest.setLastModified(srcMod)) {
+            Log.d(TAG, "moveFileHardened: could not preserve lastModified for " + dest);
+        }
+        if (!src.delete()) {
+            return "copied but could not remove the source (a duplicate was left in place)";
+        }
+        scanPaths(activity, srcPath, dest.getAbsolutePath());
+        return null;
+    }
+
+    private static void closeQuietly(java.io.Closeable c) {
+        if (c != null) {
+            try {
+                c.close();
+            } catch (Exception ignored) {
+                // nothing useful to do
+            }
+        }
+    }
+
+    /** Find a free name in {@code dir}, incrementing "name (N).ext" up to 999. */
+    private static File uniqueDestFile(File dir, String name) {
+        File direct = new File(dir, name);
+        if (!direct.exists()) {
+            return direct;
+        }
+        String stem = name;
+        String ext = "";
+        int dot = name.lastIndexOf('.');
+        if (dot > 0) {
+            stem = name.substring(0, dot);
+            ext = name.substring(dot);
+        }
+        for (int i = 1; i <= 999; i++) {
+            File cand = new File(dir, stem + " (" + i + ")" + ext);
+            if (!cand.exists()) {
+                return cand;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Tell the media scanner about the file that moved (old and new path).
+     * Deliberately scans by PATH only - never ContentResolver.delete() by _ID, because
+     * on Android 11+ FUSE the old row may already point at the new file and deleting
+     * it would destroy the image that was just moved.
+     */
+    private static void scanPaths(Activity activity, String oldPath, String newPath) {
+        if (activity == null) {
+            return;
+        }
+        try {
+            MediaScannerConnection.scanFile(activity.getApplicationContext(),
+                    new String[]{oldPath, newPath}, null, null);
+        } catch (Exception e) {
+            Log.d(TAG, "scanPaths: skipped: " + e);
+        }
+    }
+
+    /**
+     * Encode the batch outcome for the Rust side.
+     * Header: moved \u0001 failed \u0001 skippedSameDir \u0001 cancelled
+     * Then one record per moved source path, then one record per error.
+     * The moved list is preceded by a separator count so both sides can split
+     * unambiguously without guessing.
+     */
+    private static void finishBatch(PendingBatch batch) {
+        synchronized (MOVE_LOCK) {
+            if (sPending == batch) {
+                sPending = null;
+            }
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append(batch.stats.moved).append(SEP_FIELD)
+          .append(batch.stats.failed).append(SEP_FIELD)
+          .append(batch.stats.skippedSameDir).append(SEP_FIELD)
+          .append(batch.stats.cancelled ? 1 : 0).append(SEP_FIELD)
+          .append(batch.stats.movedSources.size());
+        for (String ok : batch.stats.movedSources) {
+            sb.append(SEP_RECORD).append(ok);
+        }
+        for (String err : batch.stats.errors) {
+            sb.append(SEP_RECORD).append(err);
+        }
+        String payload = sb.toString();
+        Log.i(TAG, "finishBatch: moved=" + batch.stats.moved + " failed=" + batch.stats.failed
+                + " skipped=" + batch.stats.skippedSameDir + " cancelled=" + batch.stats.cancelled);
+        onMoveFinished(payload);
+    }
+
+    /** Normalise a directory path: forward slashes, no trailing slash. */
+    static String normalizeDirPath(String path) {
+        if (path == null) {
+            return "";
+        }
+        String p = path.trim().replace('\\', '/');
+        while (p.length() > 1 && p.endsWith("/")) {
+            p = p.substring(0, p.length() - 1);
+        }
+        return p;
+    }
+
+    /** Strip the primary-storage prefix; the remainder is a MediaStore RELATIVE_PATH. */
+    static String stripPrimaryStorage(String absPath) {
+        String p = normalizeDirPath(absPath);
+        String[] prefixes = {"/storage/emulated/0", "/sdcard", "/storage/self/primary"};
+        for (String pre : prefixes) {
+            if (p.equals(pre)) {
+                return "";
+            }
+            if (p.startsWith(pre + "/")) {
+                return p.substring(pre.length() + 1);
+            }
+        }
+        return null;
+    }
+
+    /** MediaStore RELATIVE_PATH (always trailing '/'), or null when not eligible. */
+    static String relativePathFor(String absPath) {
+        String rel = stripPrimaryStorage(absPath);
+        if (rel == null || rel.isEmpty()) {
+            return null;
+        }
+        return rel + "/";
+    }
+
+    /**
+     * Top-level public directories MediaStore may relocate into.
+     * Images live in DCIM/ and Pictures/; videos additionally in Movies/.
+     * Download/ and Documents/ are accepted because MediaStore indexes them too.
+     */
+    private static final String[] ALLOWED_MEDIA_DIRS = {
+        "DCIM", "Pictures", "Movies", "Music", "Download", "Documents"
+    };
+
+    /** True when the target is a standard main-storage media directory. */
+    static boolean isAllowedTargetDir(String absPath) {
+        String rel = stripPrimaryStorage(absPath);
+        if (rel == null || rel.isEmpty()) {
+            return false;
+        }
+        String top = rel;
+        int slash = top.indexOf('/');
+        if (slash >= 0) {
+            top = top.substring(0, slash);
+        }
+        for (String allowed : ALLOWED_MEDIA_DIRS) {
+            if (allowed.equalsIgnoreCase(top)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Same-volume check - MediaStore cannot move across volumes. */
+    static boolean isSameVolume(String srcPath, String targetDir) {
+        String a = volumeRootOf(srcPath);
+        String b = volumeRootOf(targetDir);
+        return a != null && a.equals(b);
+    }
+
+    private static String volumeRootOf(String absPath) {
+        String p = normalizeDirPath(absPath);
+        if (p.isEmpty()) {
+            return null;
+        }
+        String primary = "/storage/emulated/0";
+        if (p.equals(primary) || p.startsWith(primary + "/")
+                || p.equals("/sdcard") || p.startsWith("/sdcard/")) {
+            return primary;
+        }
+        if (p.startsWith("/storage/")) {
+            String rest = p.substring("/storage/".length());
+            int slash = rest.indexOf('/');
+            String vol = (slash < 0) ? rest : rest.substring(0, slash);
+            return "/storage/" + vol;
+        }
+        return null;
+    }
+
+    // native callbacks registered by Rust via register_native_methods
 
     /**
      * Called after the user picks a directory (either SAF or dialog).
      * Rust registers the native implementation at startup.
      */
     public static native void onDirectoryPicked(String path, boolean isInclude);
+
+    /** Called after the user picks a move destination folder (empty string = cancelled). */
+    public static native void onMoveTargetPicked(String path);
+
+    /** Called with the encoded move outcome (see finishBatch). */
+    public static native void onMoveFinished(String resultPayload);
 }

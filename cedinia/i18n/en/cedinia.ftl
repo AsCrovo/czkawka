@@ -355,3 +355,35 @@ compare_mode_overlay = Overlay
 compare_mode_diff = Diff
 compare_res_mismatch = Different resolutions - diff may be inaccurate
 
+
+# Move to folder
+move_title = Move files
+move_button = Move
+move_selected_count = Selected:
+move_last_target_label = LAST DESTINATION
+move_last_target_none = No destination chosen yet
+move_use_last = Use this folder
+move_pick_folder = Choose another folder
+move_new_subfolder = NEW SUBFOLDER
+move_new_subfolder_placeholder = Folder name
+move_create_subfolder = Create
+move_confirm = Move here
+move_cancel = Cancel
+move_emptied_groups_warning = Warning: groups left with fewer than 2 images will be removed from the results.
+move_cloud_risk_warning = MediaStore is off: files are moved with the plain file API. Cloud sync (e.g. Xiaomi Gallery) may re-download the originals and create duplicates.
+move_in_progress = Moving files...
+move_errors_title = Failed to move some files:
+move_error_no_target = Choose a destination folder first.
+move_error_no_selection = Nothing is selected.
+move_error_no_parent = Choose a destination folder first.
+move_error_empty_name = Enter a folder name.
+move_error_name_too_long = Folder name is too long (max 128 characters).
+move_error_name_reserved = This name is reserved by the system.
+move_error_invalid_name = Folder name contains characters that are not allowed.
+move_error_create_dir = Could not create the folder: { $error }
+moved_prefix = Moved
+moved_suffix = files
+moved_errors_suffix = errors
+status_move_cancelled = Move cancelled
+settings_move_use_mediastore = Use MediaStore when moving
+settings_move_use_mediastore_desc = Atomic move that stays in sync with the gallery, so cloud sync does not re-upload moved files as duplicates.

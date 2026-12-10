@@ -4,6 +4,7 @@ use crate::callbacks::get_model_for_tool;
 use crate::callbacks::selection_ops::{full_path_of, get_val_str, vm_of};
 use crate::common::{StrDataBadExtensions, StrDataBadNames};
 use crate::model::rebuild_similar_images_after_delete;
+use crate::move_android::{MoveEvent, MoveOutcome};
 use crate::{ActiveTool, AppState, FileEntry, MainWindow};
 
 #[cfg(not(target_os = "android"))]
@@ -400,5 +401,49 @@ pub(crate) fn handle_delete_event(win: &MainWindow, event: DeleteEvent) {
                 show_delete_errors(win, &errors);
             }
         }
+    }
+}
+
+/// Handle an event coming from the move pipeline.
+pub(crate) fn handle_move_event(win: &MainWindow, event: MoveEvent) {
+    match event {
+        MoveEvent::Progress(done, total) => {
+            win.global::<AppState>().set_move_progress_text(SharedString::from(format!("{done} / {total}")));
+        }
+        MoveEvent::Finished(outcome) => {
+            crate::move_android::apply_move_result(win, &outcome);
+            crate::move_android::persist_last_target(win);
+        }
+    }
+}
+
+/// Report the move outcome in the shared status bar and show error details.
+pub(crate) fn show_move_summary(win: &MainWindow, outcome: &MoveOutcome) {
+    let status = if outcome.errors.is_empty() {
+        format!("{} {} {}", crate::flc!("moved_prefix"), outcome.moved, crate::flc!("moved_suffix"))
+    } else {
+        format!(
+            "{} {} {}, {} {}",
+            crate::flc!("moved_prefix"),
+            outcome.moved,
+            crate::flc!("moved_suffix"),
+            outcome.errors.len(),
+            crate::flc!("moved_errors_suffix")
+        )
+    };
+    win.global::<AppState>().set_status_message(SharedString::from(status));
+
+    if !outcome.errors.is_empty() {
+        let mut msg = outcome.errors.iter().take(10).cloned().collect::<Vec<_>>().join("\n\n");
+        if outcome.errors.len() > 10 {
+            msg.push_str(&format!(
+                "\n\n{} {} {}",
+                crate::flc!("and_more_prefix"),
+                outcome.errors.len() - 10,
+                crate::flc!("and_more_suffix")
+            ));
+        }
+        win.global::<AppState>().set_move_errors_text(SharedString::from(msg));
+        win.global::<AppState>().set_move_errors_visible(true);
     }
 }

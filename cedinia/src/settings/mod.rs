@@ -53,6 +53,9 @@ fn default_same_music_check_method() -> String {
 fn default_similar_videos_audio_preset() -> String {
     "clip_in_longer".to_string()
 }
+fn default_move_use_mediastore() -> bool {
+    true
+}
 fn default_excluded_items() -> String {
     #[cfg(not(target_os = "android"))]
     {
@@ -162,6 +165,14 @@ pub struct CediniaSettings {
 
     #[serde(default)]
     pub disk_usage_accurate_categories: bool,
+
+    /// Move files through MediaStore (atomic re-index) instead of the plain file
+    /// API. Keeps cloud-sync providers from re-uploading moved files as duplicates.
+    #[serde(default = "default_move_use_mediastore")]
+    pub move_use_mediastore: bool,
+    /// Last destination chosen in the move sheet, offered as a one-tap shortcut.
+    #[serde(default)]
+    pub move_last_target: String,
 }
 
 impl Default for CediniaSettings {
@@ -300,7 +311,7 @@ pub fn save_settings(settings: &CediniaSettings) {
 use slint::ComponentHandle;
 
 use crate::{
-    BadNamesSettings, BigFilesSettings, BrokenFilesSettings, DiskUsageSettings, DuplicateSettings, GeneralSettings, MainWindow, SameMusicSettings, SimilarImagesSettings,
+    AppState, BadNamesSettings, BigFilesSettings, BrokenFilesSettings, DiskUsageSettings, DuplicateSettings, GeneralSettings, MainWindow, SameMusicSettings, SimilarImagesSettings,
     SimilarVideosSettings,
 };
 
@@ -396,6 +407,9 @@ pub fn apply_settings_to_gui(win: &MainWindow, s: &CediniaSettings) {
 
     win.global::<DiskUsageSettings>().set_accurate_categories(s.disk_usage_accurate_categories);
 
+    win.global::<AppState>().set_move_use_mediastore(s.move_use_mediastore);
+    win.global::<AppState>().set_move_last_target(s.move_last_target.clone().into());
+
     let sv_idx = StringComboBoxItems::idx_from_config_name(&s.similar_videos_audio_preset, &items.similar_videos_audio_preset);
     win.global::<SimilarVideosSettings>().set_audio_preset_idx(sv_idx as i32);
     win.global::<SimilarVideosSettings>().set_audio_preset_value(s.similar_videos_audio_preset.clone().into());
@@ -489,5 +503,7 @@ pub fn collect_settings_from_gui(win: &MainWindow) -> CediniaSettings {
         bad_names_remove_duplicated_non_alpha: bn.get_remove_duplicated_non_alpha(),
         disk_usage_accurate_categories: win.global::<DiskUsageSettings>().get_accurate_categories(),
         similar_videos_audio_preset: StringComboBoxItems::config_name_from_idx(&items.similar_videos_audio_preset, sv.get_audio_preset_idx(), "clip_in_longer"),
+        move_use_mediastore: win.global::<AppState>().get_move_use_mediastore(),
+        move_last_target: win.global::<AppState>().get_move_last_target().to_string(),
     }
 }

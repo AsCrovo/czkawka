@@ -34,6 +34,25 @@ thread_local! {
     )>> = const { std::cell::RefCell::new(None) };
 }
 
+/// Main window handle for callbacks that arrive from Java on an arbitrary thread
+/// but are already marshalled onto the Slint event loop.
+static MAIN_WINDOW: std::sync::OnceLock<slint::Weak<MainWindow>> = std::sync::OnceLock::new();
+
+/// Run `f` with the live main window.
+///
+/// Used by the Android move callbacks, which are delivered through
+/// `slint::invoke_from_event_loop` and therefore may touch the UI directly.
+#[cfg(target_os = "android")]
+pub(crate) fn with_main_window<F: FnOnce(&MainWindow)>(f: F) {
+    if let Some(weak) = MAIN_WINDOW.get()
+        && let Some(win) = weak.upgrade()
+    {
+        f(&win);
+    } else {
+        log::warn!("with_main_window: window is gone, dropping callback");
+    }
+}
+
 #[cfg(target_os = "android")]
 pub fn on_directory_picked(path: String, is_include: bool) {
     log::info!("on_directory_picked: path='{}' is_include={}", path, is_include);
@@ -269,6 +288,10 @@ fn run_app_inner(
     let delete_rx = Rc::new(std::cell::RefCell::new(delete_rx));
     let delete_stop: Rc<std::cell::RefCell<Arc<AtomicBool>>> = Rc::new(std::cell::RefCell::new(Arc::new(AtomicBool::new(false))));
 
+    let (move_tx, move_rx) = std::sync::mpsc::channel::<crate::move_android::MoveEvent>();
+    let move_rx = Rc::new(std::cell::RefCell::new(move_rx));
+    let _ = MAIN_WINDOW.set(window.as_weak());
+
     wire_scan(
         &window,
         stop_flag,
@@ -281,6 +304,7 @@ fn run_app_inner(
     wire_permission(&window);
     wire_notification_settings(&window);
     wire_selection(&window, delete_tx, Rc::clone(&delete_stop));
+    crate::move_android::wire_move(&window, move_tx);
     wire_directories(&window, included_dirs.clone(), excluded_dirs.clone(), referenced_dirs.clone());
     wire_collect_test(&window);
     wire_open_path(&window);
@@ -297,6 +321,7 @@ fn run_app_inner(
     let thumb_rx = Rc::new(std::cell::RefCell::new(thumb_rx));
     let scan_gen_poll = scan_gen;
     let delete_rx_poll = delete_rx;
+    let move_rx_poll = move_rx;
     let timer = Timer::default();
     #[cfg(target_os = "android")]
     let mut perm_poll_counter: u32 = 0;
@@ -327,6 +352,12 @@ fn run_app_inner(
             let rx = delete_rx_poll.borrow();
             while let Ok(event) = rx.try_recv() {
                 crate::file_actions::handle_delete_event(&win, event);
+            }
+        }
+        {
+            let rx = move_rx_poll.borrow();
+            while let Ok(event) = rx.try_recv() {
+                crate::file_actions::handle_move_event(&win, event);
             }
         }
 

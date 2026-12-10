@@ -258,6 +258,28 @@ export global AppState {
     in-out property <string> delete_errors_text:    "";
 
 
+    // ---- Move to folder ----
+    in-out property <bool>   move_sheet_visible:    false;
+    in-out property <int>    move_selected_count:   0;
+    in-out property <int>    move_emptied_groups:   0;
+    in-out property <string> move_target_input:     "";
+    in-out property <string> move_last_target:      "";
+    in-out property <string> move_status_text:      "";
+    in-out property <bool>   move_use_mediastore:   true;
+    in-out property <bool>   move_in_progress:      false;
+    in-out property <string> move_progress_text:    "";
+    in-out property <bool>   move_errors_visible:   false;
+    in-out property <string> move_errors_text:      "";
+    callback request_move();
+    callback cancel_move();
+    callback pick_move_target();
+    callback create_move_subfolder();
+    callback confirm_move();
+    callback confirm_move_to(string);
+    callback dismiss_move_errors();
+    callback move_use_mediastore_changed(bool);
+
+
     in-out property <bool>                confirm_popup_visible: false;
     in-out property <string>             confirm_popup_message: "";
     in-out property <ConfirmPopupAction> confirm_popup_action:  ConfirmPopupAction.None;

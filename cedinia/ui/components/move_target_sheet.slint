@@ -1,0 +1,208 @@
+// Move target picker sheet (Similar Images "move" feature).
+//
+// Layout follows the B + A + D interaction approved for this feature:
+//   B - one-tap reuse of the last destination (persisted as move_last_target)
+//   A - "choose another folder" via the system SAF tree picker
+//   D - an inline "new subfolder" field that creates a folder under the target
+
+import { Fonts } from "../globals/fonts.slint";
+import { CediniaColors } from "../globals/colors.slint";
+import { AppState } from "../globals/app_state.slint";
+import { Translations } from "../globals/translations.slint";
+import { ScrimDialog } from "scrim_dialog.slint";
+import { Divider } from "divider.slint";
+import { TouchButton } from "buttons/touch_button.slint";
+
+export component MoveTargetSheet inherits ScrimDialog {
+    callback closed;
+
+    card_max_width: 400px;
+    side_margin: 28px;
+    card_radius: 16px;
+    card_padding: 20px;
+    card_spacing: 12px;
+    shadow_blur: 28px;
+    shadow_color: CediniaColors.shadow_xl;
+    strong_scrim: true;
+    dismissible: false;
+
+    dismissed => { root.closed(); }
+
+    // Title + selected count
+    Text {
+        text: Translations.move_title_text;
+        color: CediniaColors.text_primary;
+        font-size: Fonts.title_lg;
+        font-weight: Fonts.bold;
+        horizontal-alignment: TextHorizontalAlignment.center;
+    }
+
+    Text {
+        text: Translations.move_selected_count_text + " " + AppState.move_selected_count;
+        color: CediniaColors.text_secondary;
+        font-size: Fonts.body_lg;
+        horizontal-alignment: TextHorizontalAlignment.center;
+    }
+
+    Divider {}
+
+    // ---- B: last destination, one tap ----
+    Text {
+        text: Translations.move_last_target_label_text;
+        color: CediniaColors.text_secondary;
+        font-size: Fonts.caption;
+        font-weight: Fonts.semibold;
+        letter-spacing: 0.5px;
+    }
+
+    if AppState.move_last_target == "" : Text {
+        text: Translations.move_last_target_none_text;
+        color: CediniaColors.text_disabled;
+        font-size: Fonts.body;
+        wrap: TextWrap.word-wrap;
+    }
+
+    if AppState.move_last_target != "" : Rectangle {
+        height: target_vl.preferred-height + 20px;
+        border-radius: 10px;
+        background: CediniaColors.bg_surface;
+        border-width: 1px;
+        border-color: CediniaColors.divider;
+
+        target_vl := VerticalLayout {
+            padding: 10px;
+            spacing: 8px;
+
+            Text {
+                text: AppState.move_last_target;
+                color: CediniaColors.accent_light;
+                font-size: Fonts.body;
+                wrap: TextWrap.word-wrap;
+                overflow: TextOverflow.elide;
+            }
+
+            TouchButton {
+                label: Translations.move_use_last_text;
+                min_h: 42px;
+                bg: CediniaColors.accent;
+                fg: CediniaColors.fg_on_accent;
+                horizontal-stretch: 1.0;
+                clicked => { AppState.confirm_move(); }
+            }
+        }
+    }
+
+    // ---- A: pick another folder through the system SAF picker ----
+    TouchButton {
+        label: Translations.move_pick_folder_text;
+        min_h: 44px;
+        bg: CediniaColors.bg_surface;
+        fg: CediniaColors.accent_light;
+        horizontal-stretch: 1.0;
+        clicked => { AppState.pick_move_target(); }
+    }
+
+    // ---- D: create a subfolder below the current target ----
+    Text {
+        text: Translations.move_new_subfolder_text;
+        color: CediniaColors.text_secondary;
+        font-size: Fonts.caption;
+        font-weight: Fonts.semibold;
+        letter-spacing: 0.5px;
+    }
+
+    HorizontalLayout {
+        spacing: 8px;
+
+        Rectangle {
+            horizontal-stretch: 1.0;
+            height: 44px;
+            border-radius: 8px;
+            background: CediniaColors.bg_surface;
+            border-width: 1px;
+            border-color: sub_input.has-focus ? CediniaColors.accent : CediniaColors.divider;
+
+            sub_input := TextInput {
+                width: parent.width - 16px;
+                x: 8px;
+                height: parent.height;
+                text: AppState.move_target_input;
+                color: CediniaColors.text_primary;
+                font-size: Fonts.body;
+                single-line: true;
+                edited => { AppState.move_target_input = self.text; }
+                accepted => { AppState.create_move_subfolder(); }
+            }
+
+            // Placeholder shown while the field is empty.
+            if AppState.move_target_input == "" : Text {
+                x: 12px;
+                width: parent.width - 24px;
+                height: parent.height;
+                text: Translations.move_new_subfolder_placeholder_text;
+                color: CediniaColors.text_disabled;
+                font-size: Fonts.body;
+                vertical-alignment: TextVerticalAlignment.center;
+                overflow: TextOverflow.elide;
+            }
+        }
+
+        TouchButton {
+            label: Translations.move_create_subfolder_text;
+            min_h: 44px;
+            bg: CediniaColors.accent_muted;
+            fg: CediniaColors.accent_light;
+            enabled: AppState.move_target_input != "" && AppState.move_last_target != "";
+            clicked => { AppState.create_move_subfolder(); }
+        }
+    }
+
+    // Status / validation feedback
+    if AppState.move_status_text != "" : Text {
+        text: AppState.move_status_text;
+        color: CediniaColors.warning;
+        font-size: Fonts.caption;
+        wrap: TextWrap.word-wrap;
+    }
+
+    // ---- Warnings ----
+    if AppState.move_emptied_groups > 0 : Text {
+        text: Translations.move_emptied_groups_warning_text;
+        color: CediniaColors.warning;
+        font-size: Fonts.body_lg;
+        wrap: TextWrap.word-wrap;
+    }
+
+    if !AppState.move_use_mediastore : Text {
+        text: Translations.move_cloud_risk_warning_text;
+        color: CediniaColors.warning;
+        font-size: Fonts.caption;
+        wrap: TextWrap.word-wrap;
+    }
+
+    Divider {}
+
+    // ---- Confirm / cancel ----
+    HorizontalLayout {
+        spacing: 10px;
+
+        TouchButton {
+            label: Translations.move_cancel_text;
+            horizontal-stretch: 1.0;
+            min_h: 48px;
+            bg: CediniaColors.bg_surface;
+            fg: CediniaColors.text_secondary;
+            clicked => { root.closed(); }
+        }
+
+        TouchButton {
+            label: Translations.move_confirm_text;
+            horizontal-stretch: 1.0;
+            min_h: 48px;
+            bg: AppState.move_last_target != "" ? CediniaColors.accent : CediniaColors.bg_elevated;
+            fg: AppState.move_last_target != "" ? CediniaColors.fg_on_accent : CediniaColors.text_disabled;
+            enabled: AppState.move_last_target != "";
+            clicked => { AppState.confirm_move(); }
+        }
+    }
+}

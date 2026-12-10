@@ -429,6 +429,13 @@ export component SettingsScreen {
                     }
                     Divider {}
 
+                    ToggleRow {
+                        label: Translations.settings_move_use_mediastore_text;
+                        description: Translations.settings_move_use_mediastore_desc_text;
+                        value <=> AppState.move_use_mediastore;
+                    }
+                    Divider {}
+
 
                     ToolGroupHeader { label: Translations.settings_big_files_header_text; emoji: "📦"; }
 
