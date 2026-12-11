@@ -1,5 +1,89 @@
 <div align="center"><img src="https://github.com/user-attachments/assets/ed6dfeea-a984-49e8-a621-8d6ae521c760" alt="cedinia_logo" width="600" /></div>
 
+---
+
+# 本仓库是 Fork：`AsCrovo/czkawka` — Cedinia 中文增强版
+
+> This repository is a community fork of [`qarmin/czkawka`](https://github.com/qarmin/czkawka). The upstream English documentation below is kept **completely unchanged**; this fork only layers the Android-side (Cedinia) improvements documented in this section. Desktop frontends (Krokiet / Czkawka GTK) behave exactly as upstream.
+
+上游 `qarmin/czkawka` 的原始说明、MIT / GPL-3.0 / CC BY 4.0 许可与 AI usage 声明均在下文**完整保留**，本 fork 仅在其上叠加以下 **Android 端（Cedinia）改进**。
+
+## 一、内嵌中文字体 `Cedinia CJK` —— 彻底解决中文豆腐块（□）
+
+上游安卓包依赖系统默认字体渲染界面，在缺少 CJK 字形的设备或 ROM 上，中文会显示为豆腐块（□）。本 fork 将子集字体 **`cedinia/assets/fonts/cedinia-cjk.ttf`**（约 3.7 MB）直接编译进 APK 并全局注册，**无需设备预装中文字体**即可正常显示中文，从根本上消除豆腐块问题。
+
+- **字库覆盖**：**GB2312 全集 6763 个汉字** + 常用中文标点 + 完整 ASCII／拉丁字符，按简体中文界面与文件名场景取子集，在体积与覆盖率之间取得平衡。
+- **许可**：字库随 `OFL.txt` 一并分发，遵循 SIL Open Font License 1.1，可自由使用与再分发。
+- **边界**：繁体中文字与生僻字（超出 GB2312 子集）仍回退到系统字体渲染，但**简体中文界面与绝大多数中英文混合文件名不再出现 □**。
+
+## 二、相似图片批量移动 —— 防小米云同步「双份」
+
+相似图片扫描结果页新增**移动（Move）**操作，可将选中的相似图片批量移动到指定目录以便快速清理重复图。核心难点是**不能触发云相册重新上传**，因此采用分车道策略：
+
+**1）Android 10+ 主车道：MediaStore 原子移动**
+
+通过 `ContentResolver.update` 更新 `RELATIVE_PATH` 与 `DISPLAY_NAME` 直接改写媒体库记录，这是一次**原子重索引**而非「删除 + 新建」。小米相册等云同步服务因此**看不到文件消失与重建**，不会把移动后的图片当作新文件再上传一份，从根本上避免云端出现双份副本（防小米云同步双份）。
+
+**2）批量授权：`createWriteRequest`**
+
+首次遇到 `SecurityException` 时，将剩余批次升级为一次 `MediaStore.createWriteRequest()` 批量授权（由无头 `CediniaWriteRequestFragment` 承载）。**用户拒绝则整批中止**，绝不静默退化为普通文件移动。
+
+**3）`std::fs` 兜底车道**
+
+桌面端、跨卷移动、非标准目录，以及未被 MediaStore 索引的文件，统一走加固后的文件移动：先尝试 `rename`；失败则流式复制，并**校验字节长度、保留 `lastModified`** 后才删除源文件；任何半成品目标文件都会被清理。
+
+**4）绝不误删**
+
+全程只按**路径**扫描与操作文件，**从不使用 `ContentResolver.delete(by _ID)`**。因为在 Android 11+ FUSE 下，旧媒体库记录可能已指向移动后的新文件，按 ID 删除会直接毁掉刚移动的图片。
+
+**5）设置页开关**
+
+设置中可切换是否启用 MediaStore 车道；遇到特定 ROM 兼容性问题时可退回纯文件移动（`std::fs` 兜底）。
+
+## 三、相似图片移动目标选择器（SAF）与路径规范化修复
+
+- **上次目标一键复用**：目标路径持久化于设置（`move_last_target`），下次移动可一键沿用，无需重复选择；从未选择过时给出「尚未选择目标」的本地化提示。
+- **系统 SAF 目录选择器**：通过 `ACTION_OPEN_DOCUMENT_TREE` 调用系统目录选择器，由无头 **`CediniaPickerFragment`** 承载（`REQ_MOVE_TARGET` / tag `cedinia_picker_move`），**兼容 NativeActivity 宿主**。早期实现的「选择其他文件夹」按钮点击无反应，根因是 `CediniaFilePicker` 缺少 `pickMoveTargetDirectory` 方法，JNI 调用抛出的 `NoSuchMethodError` 被日志吞掉，且回调只挂在 `CediniaActivity.onActivityResult` 上 —— NativeActivity 宿主永远收不到。现已补齐带正确 `(Landroid/app/Activity;Ljava/lang/String;)V` 描述符的 `pickMoveTargetDirectory(Activity[, String])`，并保留文本输入 `AlertDialog` 作为兜底。
+- **路径规范化**：将 `/sdcard`、`/storage/self/primary` 统一映射到 `/storage/emulated/0`，使解析出的路径与 MediaStore 的 `_DATA` 列一致；同时接受 `home:/Downloads/raw` 形式的 tree URI。`content://` 形式的选择会被**拒绝并给出本地化提示**，而不再静默存下一个不可用的目标。
+- **直接新建子目录**：选择面板内可直接新建子文件夹（带路径穿越校验），「选目录 + 建目录」一次完成。
+- **画廊修复**：删除或移动后仅剩一张图片的分组会被整体剔除（此前只清理空分组，会残留不可用的一图卡片）。
+
+## 四、固定发布签名 —— 支持覆盖安装升级
+
+CI 使用**固定签名配置**构建 Release APK（keystore 由仓库 Secrets 注入，且 dev / rdebug / release 各签名 profile **共用同一密钥**），因此后续版本**可直接覆盖安装升级**，无需卸载、不会丢失应用数据。
+
+下载后可校验 APK 是否由本 fork 正式构建：
+
+- **证书 DN**：`CN=Cedinia, OU=Personal, O=AsCrovo, L=Beijing, ST=Beijing, C=CN`
+- **证书 SHA-256**：`6258ecde0075e156bdb9dc64c51d78a605f191329688ad75d6602058d19985fa`
+
+## 下载指引
+
+请从**本 fork 的 Releases 页面**下载 APK：
+
+**https://github.com/AsCrovo/czkawka/releases**
+
+> ⚠️ **务必区分上游官方夜间包**：上游 [`qarmin/czkawka` Releases](https://github.com/qarmin/czkawka/releases) 提供的是**官方夜间包**（`Nightly` tag，每日滚动覆盖，**不含**上述内嵌 CJK 字体与相似图片移动功能）。本 fork 的版本使用独立 tag（自 `cedinia-cjk-v1.0.0` 起）并附 `SHA256SUMS.txt`。两者**签名不同，不能互相覆盖安装**，请勿混用。
+
+每个 Release 包含两个资产：
+
+| 资产 | 说明 |
+| --- | --- |
+| `cedinia-cjk-release.apk` | aarch64 Release APK（固定签名，可覆盖升级） |
+| `SHA256SUMS.txt` | 校验和文件，格式为 `<sha256>  cedinia-cjk-release.apk` |
+
+校验方式（任选其一）：
+
+```bash
+sha256sum -c SHA256SUMS.txt
+```
+
+```powershell
+Get-FileHash .\cedinia-cjk-release.apk -Algorithm SHA256
+```
+
+---
+
 Cedinia is a new Android touch friendly GUI frontend for Czkawka Core, built with Slint.
 
 Supports the same scanning tools as Krokiet (duplicates, similar images and videos, empty files and folders, large files, invalid extensions, duplicate music, and more). The only missing features are similar video detection based on frames, detection of corrupted video files, and video optimization, all of which require FFmpeg.

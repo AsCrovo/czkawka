@@ -1,3 +1,9 @@
+> **本仓库是 [qarmin/czkawka](https://github.com/qarmin/czkawka) 的 fork，主要维护 Android 端 Cedinia 中文增强版**（内嵌 CJK 字体、相似图片批量移动防云同步双份、固定签名可覆盖升级）。下载与改动说明详见 [cedinia/README.md](cedinia/README.md) 与 [Releases 页面](https://github.com/AsCrovo/czkawka/releases)。
+>
+> This is a fork of [qarmin/czkawka](https://github.com/qarmin/czkawka) that primarily maintains the **Cedinia Chinese-enhanced Android build**. See [cedinia/README.md](cedinia/README.md) and the [Releases page](https://github.com/AsCrovo/czkawka/releases) for details and downloads.
+
+---
+
 <div align="center"><img src="https://github.com/user-attachments/assets/f5e4b290-d001-4cf4-9f52-dab65a30e441" alt="krokiet_logo" width="600" /></div>
      
 **Krokiet** ((IPA: [ˈkrɔcɛt]), "croquette" in Polish) new generation GUI frontend, simple, multiplatform, fast and free app to remove unnecessary files from your computer.
