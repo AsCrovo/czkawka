@@ -76,6 +76,9 @@ jobs:
           sed -i "s/min_sdk_version = .*/min_sdk_version = ${MIN_SDK_VERSION}/" cedinia/Cargo.toml
           sed -i "s/target_sdk_version = .*/target_sdk_version = ${TARGET_SDK_VERSION}/" cedinia/Cargo.toml
 
+      - name: Run Cedinia unit tests
+        run: cargo test -p cedinia --lib
+
       - name: Patch Cargo.toml - enable LTO and codegen-units for release
         if: ${{ github.ref == 'refs/heads/master' }}
         run: |

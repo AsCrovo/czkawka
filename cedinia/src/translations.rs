@@ -300,6 +300,26 @@ pub(crate) fn translate_items(app: &MainWindow) {
     t.set_settings_move_use_mediastore_text(flc!("settings_move_use_mediastore").into());
     t.set_settings_move_use_mediastore_desc_text(flc!("settings_move_use_mediastore_desc").into());
 
+    // Smart selection
+    t.set_smart_select_entry_text(flc!("smart_select_entry").into());
+    t.set_smart_select_title_text(flc!("smart_select_title").into());
+    t.set_smart_select_preview_prefix_text(flc!("smart_select_preview_prefix").into());
+    t.set_smart_select_preview_mid_text(flc!("smart_select_preview_mid").into());
+    t.set_smart_select_preview_suffix_text(flc!("smart_select_preview_suffix").into());
+    t.set_smart_select_folders_label_text(flc!("smart_select_folders_label").into());
+    t.set_smart_select_reset_text(flc!("smart_select_reset").into());
+    t.set_smart_select_single_folder_hint_text(flc!("smart_select_single_folder_hint").into());
+    t.set_smart_select_group_unit_text(flc!("smart_select_group_unit").into());
+    t.set_smart_select_mode_keep_text(flc!("smart_select_mode_keep").into());
+    t.set_smart_select_mode_neutral_text(flc!("smart_select_mode_neutral").into());
+    t.set_smart_select_mode_select_text(flc!("smart_select_mode_select").into());
+    t.set_smart_select_tiebreaker_header_text(flc!("smart_select_tiebreaker_header").into());
+    t.set_smart_select_primary_label_text(flc!("smart_select_primary_label").into());
+    t.set_smart_select_secondary_label_text(flc!("smart_select_secondary_label").into());
+    t.set_smart_select_keep_one_text(flc!("smart_select_keep_one").into());
+    t.set_smart_select_keep_no_dedup_text(flc!("smart_select_keep_no_dedup").into());
+    t.set_smart_select_apply_text(flc!("smart_select_apply").into());
+
     use std::fmt::Debug;
 
     use crate::settings::gui_settings_values::StringComboBoxItem;

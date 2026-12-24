@@ -27,6 +27,15 @@ export component SelectionMenuSheet inherits ScrimDialog {
         horizontal-alignment: TextHorizontalAlignment.center;
     }
 
+    if root.is_grouped : TouchButton {
+        label: Translations.smart_select_entry_text;
+        min_h: 44px;
+        bg: CediniaColors.accent;
+        fg: CediniaColors.fg_on_accent;
+        horizontal-stretch: 1.0;
+        clicked => { root.closed(); AppState.open_smart_select(); }
+    }
+
     TouchButton {
         label: Translations.select_all_text;
         min_h: 44px;

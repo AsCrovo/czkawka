@@ -1,0 +1,450 @@
+import { Fonts } from "../globals/fonts.slint";
+import { CediniaColors } from "../globals/colors.slint";
+import { AppState } from "../globals/app_state.slint";
+import { Translations } from "../globals/translations.slint";
+import { ScrimDialog } from "scrim_dialog.slint";
+import { Divider } from "divider.slint";
+import { TouchButton } from "buttons/touch_button.slint";
+import { ListView } from "std-widgets.slint";
+
+component CompactSwitchRow {
+    in property <string> label;
+    in-out property <bool> value;
+    callback toggled(bool);
+
+    height: 38px;
+
+    Rectangle {
+        border-radius: 8px;
+        background: ta.has-hover ? CediniaColors.bg_surface : transparent;
+        animate background { duration: 80ms; }
+
+        ta := TouchArea {
+            clicked => {
+                root.value = !root.value;
+                root.toggled(root.value);
+            }
+        }
+
+        HorizontalLayout {
+            padding-left: 4px;
+            padding-right: 4px;
+            spacing: 8px;
+
+            Text {
+                text: root.label;
+                color: CediniaColors.text_primary;
+                font-size: Fonts.body_lg;
+                vertical-alignment: TextVerticalAlignment.center;
+                horizontal-stretch: 1.0;
+                overflow: TextOverflow.elide;
+            }
+
+            VerticalLayout {
+                alignment: LayoutAlignment.center;
+                Rectangle {
+                    width: 44px;
+                    height: 24px;
+                    border-radius: 12px;
+                    background: root.value ? CediniaColors.accent : CediniaColors.bg_surface;
+                    border-width: 1px;
+                    border-color: root.value ? CediniaColors.accent : CediniaColors.border;
+                    animate background { duration: 120ms; }
+
+                    Rectangle {
+                        x: root.value ? parent.width - self.height - 2px : 2px;
+                        y: 2px;
+                        width: 20px;
+                        height: 20px;
+                        border-radius: 10px;
+                        background: CediniaColors.toggle_knob;
+                        animate x { duration: 120ms; easing: ease-out; }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component CompactRulePicker {
+    in property <string>   label;
+    in property <[string]> options;
+    in-out property <int>  selected: 0;
+    in-out property <bool> expanded: false;
+    callback header_tapped();
+    callback option_selected(int);
+
+    VerticalLayout {
+        spacing: 4px;
+
+        Rectangle {
+            height: 40px;
+            border-radius: 8px;
+            background: CediniaColors.bg_surface;
+            border-width: 1px;
+            border-color: root.expanded ? CediniaColors.accent : CediniaColors.divider;
+
+            TouchArea {
+                clicked => { root.header_tapped(); }
+            }
+
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                spacing: 8px;
+
+                Text {
+                    text: root.label;
+                    color: CediniaColors.text_secondary;
+                    font-size: Fonts.body;
+                    vertical-alignment: TextVerticalAlignment.center;
+                }
+
+                Text {
+                    text: (root.selected >= 0 && root.selected < root.options.length)
+                        ? root.options[root.selected]
+                        : "";
+                    color: CediniaColors.accent_light;
+                    font-size: Fonts.body_lg;
+                    font-weight: Fonts.semibold;
+                    vertical-alignment: TextVerticalAlignment.center;
+                    horizontal-alignment: TextHorizontalAlignment.right;
+                    horizontal-stretch: 1.0;
+                    overflow: TextOverflow.elide;
+                }
+
+                VerticalLayout {
+                    alignment: LayoutAlignment.center;
+                    Path {
+                        width: 10px;
+                        height: 6px;
+                        viewbox-x: 0;
+                        viewbox-y: 0;
+                        viewbox-width: 10;
+                        viewbox-height: 6;
+                        commands: root.expanded
+                            ? "M 1 5 L 5 1 L 9 5"
+                            : "M 1 1 L 5 5 L 9 1";
+                        stroke: CediniaColors.text_disabled;
+                        stroke-width: 1.5px;
+                        fill: transparent;
+                    }
+                }
+            }
+        }
+
+        if root.expanded : Rectangle {
+            height: min(root.options.length * 36px, 144px);
+            border-radius: 8px;
+            background: CediniaColors.bg_card;
+            border-width: 1px;
+            border-color: CediniaColors.divider;
+            clip: true;
+
+            ListView {
+                for opt[idx] in root.options : Rectangle {
+                    height: 36px;
+                    background: idx == root.selected ? CediniaColors.accent_muted.with-alpha(0.55) : transparent;
+
+                    TouchArea {
+                        clicked => {
+                            root.selected = idx;
+                            root.expanded = false;
+                            root.option_selected(idx);
+                        }
+                    }
+
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+
+                        Text {
+                            text: opt;
+                            color: idx == root.selected ? CediniaColors.accent_light : CediniaColors.text_primary;
+                            font-size: Fonts.body_lg;
+                            font-weight: idx == root.selected ? Fonts.bold : Fonts.regular;
+                            vertical-alignment: TextVerticalAlignment.center;
+                            overflow: TextOverflow.elide;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component SmartSelectionSheet inherits ScrimDialog {
+    callback closed;
+
+    property <bool> primary_expanded: false;
+    property <bool> secondary_expanded: false;
+
+    card_max_width: 390px;
+    side_margin: 20px;
+    card_radius: 16px;
+    card_padding: 16px;
+    card_spacing: 10px;
+    shadow_blur: 28px;
+    shadow_color: CediniaColors.shadow_xl;
+    strong_scrim: true;
+    dismissible: false;
+
+    dismissed => { root.closed(); }
+
+    // Title + live preview summary
+    VerticalLayout {
+        spacing: 2px;
+
+        Text {
+            text: Translations.smart_select_title_text;
+            color: CediniaColors.text_primary;
+            font-size: Fonts.title_lg;
+            font-weight: Fonts.bold;
+            horizontal-alignment: TextHorizontalAlignment.center;
+        }
+
+        Text {
+            text: Translations.smart_select_preview_prefix_text
+                + " " + AppState.smart_select_preview_count
+                + " " + Translations.smart_select_preview_mid_text
+                + " " + AppState.smart_select_preview_groups
+                + " " + Translations.smart_select_preview_suffix_text;
+            color: CediniaColors.accent_light;
+            font-size: Fonts.body;
+            font-weight: Fonts.semibold;
+            horizontal-alignment: TextHorizontalAlignment.center;
+            overflow: TextOverflow.elide;
+        }
+    }
+
+    // ---- Section 1: Folders extracted from current scan results ----
+    HorizontalLayout {
+        spacing: 8px;
+
+        Text {
+            text: Translations.smart_select_folders_label_text;
+            color: CediniaColors.text_secondary;
+            font-size: Fonts.caption;
+            font-weight: Fonts.bold;
+            letter-spacing: 0.4px;
+            vertical-alignment: TextVerticalAlignment.center;
+            horizontal-stretch: 1.0;
+        }
+
+        if AppState.smart_select_folders.length > 1 : TouchButton {
+            label: Translations.smart_select_reset_text;
+            min_h: 28px;
+            bg: CediniaColors.bg_surface;
+            fg: CediniaColors.text_secondary;
+            clicked => { AppState.smart_select_reset_folders(); }
+        }
+    }
+
+    if AppState.smart_select_folders.length <= 1 : Rectangle {
+        height: 40px;
+        border-radius: 8px;
+        background: CediniaColors.bg_surface;
+
+        Text {
+            x: 10px;
+            width: parent.width - 20px;
+            height: parent.height;
+            text: Translations.smart_select_single_folder_hint_text;
+            color: CediniaColors.text_secondary;
+            font-size: Fonts.body;
+            vertical-alignment: TextVerticalAlignment.center;
+            horizontal-alignment: TextHorizontalAlignment.center;
+            wrap: TextWrap.word-wrap;
+        }
+    }
+
+    if AppState.smart_select_folders.length > 1 : Rectangle {
+        height: min(AppState.smart_select_folders.length * 48px, max(96px, min(192px, root.height - 390px)));
+        border-radius: 10px;
+        background: CediniaColors.bg_card;
+        border-width: 1px;
+        border-color: CediniaColors.divider;
+        clip: true;
+
+        ListView {
+            for folder[idx] in AppState.smart_select_folders : Rectangle {
+                height: 48px;
+                background: folder.mode == 0
+                    ? CediniaColors.success.with-alpha(0.10)
+                    : folder.mode == 2
+                        ? CediniaColors.danger.with-alpha(0.12)
+                        : transparent;
+
+                TouchArea {
+                    clicked => { AppState.smart_select_cycle_folder(idx); }
+                }
+
+                VerticalLayout {
+                    spacing: 0px;
+
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 8px;
+                        spacing: 8px;
+                        vertical-stretch: 1.0;
+
+                        VerticalLayout {
+                            alignment: LayoutAlignment.center;
+                            spacing: 1px;
+                            horizontal-stretch: 1.0;
+
+                            Text {
+                                text: folder.display_name;
+                                color: CediniaColors.text_primary;
+                                font-size: Fonts.body_lg;
+                                font-weight: Fonts.semibold;
+                                overflow: TextOverflow.elide;
+                            }
+
+                            if folder.short_parent != "" : Text {
+                                text: folder.short_parent;
+                                color: CediniaColors.text_disabled;
+                                font-size: Fonts.micro;
+                                overflow: TextOverflow.elide;
+                            }
+                        }
+
+                        VerticalLayout {
+                            alignment: LayoutAlignment.center;
+                            Rectangle {
+                                height: 22px;
+                                width: cnt_txt.preferred-width + 12px;
+                                border-radius: 6px;
+                                background: CediniaColors.bg_elevated;
+
+                                cnt_txt := Text {
+                                    text: folder.group_count + " " + Translations.smart_select_group_unit_text;
+                                    color: CediniaColors.text_secondary;
+                                    font-size: Fonts.micro;
+                                    horizontal-alignment: TextHorizontalAlignment.center;
+                                    vertical-alignment: TextVerticalAlignment.center;
+                                }
+                            }
+                        }
+
+                        VerticalLayout {
+                            alignment: LayoutAlignment.center;
+                            Rectangle {
+                                height: 28px;
+                                width: 54px;
+                                border-radius: 7px;
+                                background: folder.mode == 0
+                                    ? CediniaColors.success.with-alpha(0.25)
+                                    : folder.mode == 2
+                                        ? CediniaColors.danger.with-alpha(0.25)
+                                        : CediniaColors.bg_elevated;
+                                border-width: 1px;
+                                border-color: folder.mode == 0
+                                    ? CediniaColors.success
+                                    : folder.mode == 2
+                                        ? CediniaColors.danger
+                                        : CediniaColors.border;
+
+                                Text {
+                                    text: folder.mode == 0
+                                        ? Translations.smart_select_mode_keep_text
+                                        : folder.mode == 2
+                                            ? Translations.smart_select_mode_select_text
+                                            : Translations.smart_select_mode_neutral_text;
+                                    color: folder.mode == 0
+                                        ? CediniaColors.success
+                                        : folder.mode == 2
+                                            ? CediniaColors.danger
+                                            : CediniaColors.text_secondary;
+                                    font-size: Fonts.caption;
+                                    font-weight: Fonts.bold;
+                                    horizontal-alignment: TextHorizontalAlignment.center;
+                                    vertical-alignment: TextVerticalAlignment.center;
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle { height: 1px; background: CediniaColors.divider.with-alpha(0.6); }
+                }
+            }
+        }
+    }
+
+    Divider {}
+
+    // ---- Section 2: Tiebreaker chain (primary + secondary) ----
+    Text {
+        text: Translations.smart_select_tiebreaker_header_text;
+        color: CediniaColors.text_secondary;
+        font-size: Fonts.caption;
+        font-weight: Fonts.bold;
+        letter-spacing: 0.4px;
+    }
+
+    CompactRulePicker {
+        label: Translations.smart_select_primary_label_text;
+        options: AppState.smart_select_primary_options;
+        selected <=> AppState.smart_select_primary_idx;
+        expanded: root.primary_expanded;
+        header_tapped => {
+            root.primary_expanded = !root.primary_expanded;
+            if (root.primary_expanded) { root.secondary_expanded = false; }
+        }
+        option_selected => { AppState.smart_select_rule_changed(); }
+    }
+
+    CompactRulePicker {
+        label: Translations.smart_select_secondary_label_text;
+        options: AppState.smart_select_secondary_options;
+        selected <=> AppState.smart_select_secondary_idx;
+        expanded: root.secondary_expanded;
+        header_tapped => {
+            root.secondary_expanded = !root.secondary_expanded;
+            if (root.secondary_expanded) { root.primary_expanded = false; }
+        }
+        option_selected => { AppState.smart_select_rule_changed(); }
+    }
+
+    Divider {}
+
+    // ---- Section 3: Safety & dedup switches ----
+    VerticalLayout {
+        spacing: 2px;
+
+        CompactSwitchRow {
+            label: Translations.smart_select_keep_one_text;
+            value <=> AppState.smart_select_keep_at_least_one;
+            toggled => { AppState.smart_select_rule_changed(); }
+        }
+
+        CompactSwitchRow {
+            label: Translations.smart_select_keep_no_dedup_text;
+            value <=> AppState.smart_select_keep_folder_no_dedup;
+            toggled => { AppState.smart_select_rule_changed(); }
+        }
+    }
+
+    // ---- Action buttons ----
+    HorizontalLayout {
+        spacing: 10px;
+
+        TouchButton {
+            label: Translations.cancel_text;
+            horizontal-stretch: 1.0;
+            min_h: 44px;
+            bg: CediniaColors.bg_surface;
+            fg: CediniaColors.text_secondary;
+            clicked => { root.closed(); }
+        }
+
+        TouchButton {
+            label: Translations.smart_select_apply_text + " (" + AppState.smart_select_preview_count + ")";
+            horizontal-stretch: 1.4;
+            min_h: 44px;
+            bg: CediniaColors.accent;
+            fg: CediniaColors.fg_on_accent;
+            clicked => { AppState.apply_smart_select(); }
+        }
+    }
+}

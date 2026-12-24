@@ -1,4 +1,4 @@
-import { ActiveTool, CollectTestResult, CompareImageData, ConfirmPopupAction, ProgressData, ScanState, VolumeEntry } from "common.slint";
+import { ActiveTool, CollectTestResult, CompareImageData, ConfirmPopupAction, ProgressData, ScanState, SmartFolderEntry, VolumeEntry } from "common.slint";
 
 export global GeneralSettings {
     in-out property <bool>   use_cache:                   true;
@@ -161,6 +161,26 @@ export global AppState {
     callback select_all_except_highest_resolution();
     callback select_lowest_resolution_per_group();
     callback select_all_except_lowest_resolution();
+
+    // ---- Smart selection ----
+    in-out property <bool>               smart_select_visible:              false;
+    in-out property <bool>               smart_select_has_resolution:       false;
+    in-out property <[SmartFolderEntry]> smart_select_folders:              [];
+    in-out property <int>                smart_select_primary_idx:          0;
+    in-out property <[string]>           smart_select_primary_options:      [];
+    in-out property <int>                smart_select_secondary_idx:        0;
+    in-out property <[string]>           smart_select_secondary_options:    [];
+    in-out property <string>             smart_select_primary_value:        "resolution_highest";
+    in-out property <string>             smart_select_secondary_value:      "name_shortest";
+    in-out property <bool>               smart_select_keep_at_least_one:    true;
+    in-out property <bool>               smart_select_keep_folder_no_dedup: false;
+    in-out property <int>                smart_select_preview_count:        0;
+    in-out property <int>                smart_select_preview_groups:       0;
+    callback open_smart_select();
+    callback smart_select_cycle_folder(int);
+    callback smart_select_reset_folders();
+    callback smart_select_rule_changed();
+    callback apply_smart_select();
     callback toggle_file_checked(int);
     callback pick_include_dir();
     callback pick_exclude_dir();

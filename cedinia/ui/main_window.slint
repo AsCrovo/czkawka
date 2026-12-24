@@ -9,6 +9,7 @@ import { ScanProgressBar } from "screens/scan_progress.slint";
 import { ResultsList } from "screens/results_list.slint";
 import { SimilarImagesGallery } from "screens/similar_images_gallery.slint";
 import { ImageCompareOverlay } from "screens/image_compare.slint";
+import { SmartSelectionSheet } from "components/smart_selection_sheet.slint";
 import { DiskUsageScreen } from "screens/disk_usage_screen.slint";
 import { DiskUsageRow, DiskUsageState } from "globals/disk_usage_state.slint";
 import { SettingsScreen } from "screens/settings_screen.slint";
@@ -234,6 +235,18 @@ export component MainWindow inherits Window {
         height: root.height
             - root.safe-area-insets.top
             - max(AppState.inset_bottom, root.safe-area-insets.bottom);
+    }
+
+    // Smart Selection sheet (shared across all grouped tools)
+    if AppState.smart_select_visible : SmartSelectionSheet {
+        z: 120;
+        x: 0;
+        y: root.safe-area-insets.top;
+        width: root.width;
+        height: root.height
+            - root.safe-area-insets.top
+            - max(AppState.inset_bottom, root.safe-area-insets.bottom);
+        closed => { AppState.smart_select_visible = false; }
     }
 
     if AppState.scan_state == ScanState.Stopping : Rectangle {

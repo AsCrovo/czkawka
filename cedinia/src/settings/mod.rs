@@ -56,6 +56,12 @@ fn default_similar_videos_audio_preset() -> String {
 fn default_move_use_mediastore() -> bool {
     true
 }
+fn default_smart_select_primary() -> String {
+    "resolution_highest".to_string()
+}
+fn default_smart_select_secondary() -> String {
+    "name_shortest".to_string()
+}
 fn default_excluded_items() -> String {
     #[cfg(not(target_os = "android"))]
     {
@@ -173,6 +179,15 @@ pub struct CediniaSettings {
     /// Last destination chosen in the move sheet, offered as a one-tap shortcut.
     #[serde(default)]
     pub move_last_target: String,
+
+    #[serde(default = "default_smart_select_primary")]
+    pub smart_select_primary: String,
+    #[serde(default = "default_smart_select_secondary")]
+    pub smart_select_secondary: String,
+    #[serde(default = "ttrue")]
+    pub smart_select_keep_at_least_one: bool,
+    #[serde(default)]
+    pub smart_select_keep_folder_no_dedup: bool,
 }
 
 impl Default for CediniaSettings {
@@ -409,6 +424,10 @@ pub fn apply_settings_to_gui(win: &MainWindow, s: &CediniaSettings) {
 
     win.global::<AppState>().set_move_use_mediastore(s.move_use_mediastore);
     win.global::<AppState>().set_move_last_target(s.move_last_target.clone().into());
+    win.global::<AppState>().set_smart_select_primary_value(s.smart_select_primary.clone().into());
+    win.global::<AppState>().set_smart_select_secondary_value(s.smart_select_secondary.clone().into());
+    win.global::<AppState>().set_smart_select_keep_at_least_one(s.smart_select_keep_at_least_one);
+    win.global::<AppState>().set_smart_select_keep_folder_no_dedup(s.smart_select_keep_folder_no_dedup);
 
     let sv_idx = StringComboBoxItems::idx_from_config_name(&s.similar_videos_audio_preset, &items.similar_videos_audio_preset);
     win.global::<SimilarVideosSettings>().set_audio_preset_idx(sv_idx as i32);
@@ -505,5 +524,9 @@ pub fn collect_settings_from_gui(win: &MainWindow) -> CediniaSettings {
         similar_videos_audio_preset: StringComboBoxItems::config_name_from_idx(&items.similar_videos_audio_preset, sv.get_audio_preset_idx(), "clip_in_longer"),
         move_use_mediastore: win.global::<AppState>().get_move_use_mediastore(),
         move_last_target: win.global::<AppState>().get_move_last_target().to_string(),
+        smart_select_primary: win.global::<AppState>().get_smart_select_primary_value().to_string(),
+        smart_select_secondary: win.global::<AppState>().get_smart_select_secondary_value().to_string(),
+        smart_select_keep_at_least_one: win.global::<AppState>().get_smart_select_keep_at_least_one(),
+        smart_select_keep_folder_no_dedup: win.global::<AppState>().get_smart_select_keep_folder_no_dedup(),
     }
 }

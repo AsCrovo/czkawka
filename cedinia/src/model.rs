@@ -63,6 +63,7 @@ pub(crate) fn build_gallery_groups(items: &[FileItem], placeholder: &slint::Imag
                 name: SharedString::from(name),
                 size: SharedString::from(size),
                 val_str: ModelRc::new(VecModel::from(item.val_str.iter().map(|s| SharedString::from(s.as_str())).collect::<Vec<_>>())),
+                val_int: ModelRc::new(VecModel::from(item.val_int.clone())),
                 flat_idx: flat_idx as i32,
                 thumbnail: placeholder.clone(),
                 checked: false,
@@ -144,9 +145,9 @@ pub(crate) fn prune_gallery_groups(groups: &[SimilarGroupCard], removed: &std::c
             new_flat.push(FileEntry {
                 checked: false,
                 is_header: false,
-                is_reference: false,
+                is_reference: item.is_reference,
                 val_str: item.val_str.clone(),
-                val_int: ModelRc::new(VecModel::from(Vec::new())),
+                val_int: item.val_int.clone(),
             });
             final_items.push(item);
         }
@@ -251,6 +252,7 @@ mod tests {
                 SharedString::from("1 KB"),
                 SharedString::default(),
             ])),
+            val_int: ModelRc::new(VecModel::from(vec![0, 100, 0, 1024, 1920, 1080, 2])),
             flat_idx,
             thumbnail: slint::Image::default(),
             checked: true,
@@ -345,6 +347,29 @@ mod tests {
             assert!(!out_groups[0].items.row_data(ii).unwrap().checked);
         }
         assert!(out_flat.iter().all(|e| !e.checked));
+    }
+
+    #[test]
+    fn prune_preserves_val_int_and_is_reference() {
+        let mut ref_it = make_group_item("/ref/r.jpg", 0);
+        ref_it.is_reference = true;
+        ref_it.val_int = ModelRc::new(VecModel::from(vec![0, 50, 0, 2048, 4000, 3000, 0]));
+        let mut a = make_group_item("/a/1.jpg", 1);
+        a.val_int = ModelRc::new(VecModel::from(vec![0, 80, 0, 1024, 1920, 1080, 3]));
+        let mut b = make_group_item("/a/2.jpg", 2);
+        b.val_int = ModelRc::new(VecModel::from(vec![0, 90, 0, 512, 800, 600, 5]));
+        let groups = vec![SimilarGroupCard {
+            label: SharedString::from("g1"),
+            items: ModelRc::new(VecModel::from(vec![ref_it, a, b])),
+        }];
+
+        let (out_groups, out_flat) = prune_gallery_groups(&groups, &set_of(&["/a/2.jpg"]));
+        assert_eq!(out_groups.len(), 1);
+        assert_eq!(out_flat.len(), 3); // header + ref + a
+        assert!(out_flat[1].is_reference);
+        assert_eq!(out_flat[1].val_int.iter().collect::<Vec<_>>(), vec![0, 50, 0, 2048, 4000, 3000, 0]);
+        assert!(!out_flat[2].is_reference);
+        assert_eq!(out_flat[2].val_int.iter().collect::<Vec<_>>(), vec![0, 80, 0, 1024, 1920, 1080, 3]);
     }
 
     #[test]

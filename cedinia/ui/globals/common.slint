@@ -58,11 +58,20 @@ export struct SimilarImageItem {
     size:        string,
 
     val_str:     [string],
+    val_int:     [int],
     flat_idx:    int,
     thumbnail:   image,
 
     checked:     bool,
     is_reference: bool,
+}
+
+export struct SmartFolderEntry {
+    path:         string,
+    display_name: string,
+    short_parent: string,
+    group_count:  int,
+    mode:         int, // 0 = PreferKeep, 1 = Neutral, 2 = PreferSelect
 }
 
 

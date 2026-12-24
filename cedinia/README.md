@@ -46,9 +46,19 @@
 - **系统 SAF 目录选择器**：通过 `ACTION_OPEN_DOCUMENT_TREE` 调用系统目录选择器，由无头 **`CediniaPickerFragment`** 承载（`REQ_MOVE_TARGET` / tag `cedinia_picker_move`），**兼容 NativeActivity 宿主**。早期实现的「选择其他文件夹」按钮点击无反应，根因是 `CediniaFilePicker` 缺少 `pickMoveTargetDirectory` 方法，JNI 调用抛出的 `NoSuchMethodError` 被日志吞掉，且回调只挂在 `CediniaActivity.onActivityResult` 上 —— NativeActivity 宿主永远收不到。现已补齐带正确 `(Landroid/app/Activity;Ljava/lang/String;)V` 描述符的 `pickMoveTargetDirectory(Activity[, String])`，并保留文本输入 `AlertDialog` 作为兜底。
 - **路径规范化**：将 `/sdcard`、`/storage/self/primary` 统一映射到 `/storage/emulated/0`，使解析出的路径与 MediaStore 的 `_DATA` 列一致；同时接受 `home:/Downloads/raw` 形式的 tree URI。`content://` 形式的选择会被**拒绝并给出本地化提示**，而不再静默存下一个不可用的目标。
 - **直接新建子目录**：选择面板内可直接新建子文件夹（带路径穿越校验），「选目录 + 建目录」一次完成。
-- **画廊修复**：删除或移动后仅剩一张图片的分组会被整体剔除（此前只清理空分组，会残留不可用的一图卡片）。
+- **画廊修复**：删除或移动后仅剩一张图片的分组会被整体剔除（此前只清理空分组，会残留不可用的一图卡片）；同时修复重建扁平列表时丢失 `val_int` 与 `is_reference` 字段的问题，确保删除或移动后继续使用按大小/分辨率/智能勾选不会异常崩溃。
 
-## 四、固定发布签名 —— 支持覆盖安装升级
+## 四、智能勾选 / 规则勾选（v1.1.0 / 12.0.3）
+
+在全部 **4 个分组工具**（相似图片、重复文件、重复音乐、相似视频）的「选择」菜单顶部新增高亮入口 **「智能勾选...」**，支持组合目录偏好与回退排序链进行一键批量勾选：
+
+- **自动提取目录偏好**：从当前扫描结果中自动提取所有涉及多图组的文件夹（按跨组出现次数降序排列，附组数徽章），点击即可在 **保留 / 不限 / 勾选** 三态间切换，无需手动输入路径；提供「重置」按钮。
+- **同目录 / 平局回退链**：支持 **首选 + 次选** 两级条件（最高/最低分辨率仅相似图片可见、最大/最小文件、最新/最旧修改时间、最短/最长文件名按去扩展名字符数比较），平局时按完整路径字典序兜底，结果确定可复现。
+- **安全护栏与去重模式**：默认开启 **「每组至少保留 1 项」** 护栏并遵守参考目录保护（参考项永远不被勾选）；可选 **「保留目录内互不淘汰」** 开关（默认关闭，即严格去重每组仅留 1 项）。
+- **实时预览与偏好持久化**：调整目录或规则时实时显示预计勾选数量与涉及组数；上次使用的回退规则偏好自动保存至 `cedinia_settings.json`。
+- **完整中文字形覆盖**：全部新增简体中文文案已校验 100% 落在内嵌 `cedinia-cjk.ttf` 子集中（无豆腐块），下拉箭头采用纯矢量绘制。
+
+## 五、固定发布签名 —— 支持覆盖安装升级
 
 CI 使用**固定签名配置**构建 Release APK（keystore 由仓库 Secrets 注入，且 dev / rdebug / release 各签名 profile **共用同一密钥**），因此后续版本**可直接覆盖安装升级**，无需卸载、不会丢失应用数据。
 
@@ -63,7 +73,7 @@ CI 使用**固定签名配置**构建 Release APK（keystore 由仓库 Secrets �
 
 **https://github.com/AsCrovo/czkawka/releases**
 
-> ⚠️ **务必区分上游官方夜间包**：上游 [`qarmin/czkawka` Releases](https://github.com/qarmin/czkawka/releases) 提供的是**官方夜间包**（`Nightly` tag，每日滚动覆盖，**不含**上述内嵌 CJK 字体与相似图片移动功能）。本 fork 的版本使用独立 tag（自 `cedinia-cjk-v1.0.0` 起）并附 `SHA256SUMS.txt`。两者**签名不同，不能互相覆盖安装**，请勿混用。
+> ⚠️ **务必区分上游官方夜间包**：上游 [`qarmin/czkawka` Releases](https://github.com/qarmin/czkawka/releases) 提供的是**官方夜间包**（`Nightly` tag，每日滚动覆盖，**不含**上述内嵌 CJK 字体、相似图片移动与智能勾选功能）。本 fork 的版本使用独立 tag（自 `cedinia-cjk-v1.0.0` 起）并附 `SHA256SUMS.txt`。两者**签名不同，不能互相覆盖安装**，请勿混用。
 
 每个 Release 包含两个资产：
 

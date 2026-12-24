@@ -3,6 +3,7 @@ mod misc;
 mod scan;
 mod selection;
 pub(crate) mod selection_ops;
+pub(crate) mod smart_select;
 
 pub(crate) use directories::{build_excluded_model, build_included_model, wire_directories};
 pub(crate) use misc::{
