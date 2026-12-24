@@ -512,7 +512,7 @@ mod tests {
 
         let no_dedup = SmartSelectRule {
             keep_folder_no_dedup: true,
-            ..strict
+            ..strict.clone()
         };
         let plan = evaluate_smart_select(&items, &no_dedup);
         assert_eq!(plan.checked, vec![false, false, false, false]);
@@ -584,7 +584,7 @@ mod tests {
 
         let no_dedup = SmartSelectRule {
             keep_folder_no_dedup: true,
-            ..strict
+            ..strict.clone()
         };
         // B1 checked; both A1 and A2 kept
         assert_eq!(evaluate_smart_select(&items, &no_dedup).checked, vec![false, false, false, true]);
@@ -609,7 +609,7 @@ mod tests {
 
         let no_dedup = SmartSelectRule {
             keep_folder_no_dedup: true,
-            ..strict
+            ..strict.clone()
         };
         assert_eq!(evaluate_smart_select(&items, &no_dedup).checked, vec![false, true, true, false, false]);
     }
@@ -633,7 +633,7 @@ mod tests {
 
         let no_dedup = SmartSelectRule {
             keep_folder_no_dedup: true,
-            ..strict
+            ..strict.clone()
         };
         // In no_dedup mode, PreferKeep items stay unchecked even when a reference item exists
         assert_eq!(evaluate_smart_select(&items, &no_dedup).checked, vec![false, false, false, false]);
