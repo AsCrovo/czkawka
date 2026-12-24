@@ -69,11 +69,13 @@ pub(crate) fn wire_scan(
             match tool {
                 ActiveTool::Home | ActiveTool::DiskUsage | ActiveTool::Directories | ActiveTool::Settings => {
                     win.global::<AppState>().set_selected_count(0);
+                    crate::jump_selected::reset_jump_state(&win);
                 }
                 _ => {
                     let model = super::selection::get_model_for_tool(&win, tool);
                     let count = count_checked(&model);
                     win.global::<AppState>().set_selected_count(count);
+                    crate::jump_selected::reset_jump_state(&win);
                     win.global::<AppState>().set_status_message(SharedString::default());
                 }
             }
@@ -106,6 +108,7 @@ fn clear_tool_results(win: &MainWindow, tool: ActiveTool) {
         ActiveTool::Home | ActiveTool::Directories | ActiveTool::Settings => {}
     }
     win.global::<AppState>().set_selected_count(0);
+    crate::jump_selected::reset_jump_state(win);
 }
 
 fn build_common_filters(win: &MainWindow, excluded_paths: Vec<PathBuf>, referenced_dirs: Vec<PathBuf>) -> CommonFilters {

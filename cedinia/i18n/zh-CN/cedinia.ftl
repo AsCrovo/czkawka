@@ -378,3 +378,6 @@ smart_select_tb_date_new = 保留最新修改
 smart_select_tb_date_old = 保留最旧修改
 smart_select_tb_name_short = 保留最短文件名
 smart_select_tb_name_long = 保留最长文件名
+
+# 快速跳转到下一个已选中
+jump_selected = 下一个

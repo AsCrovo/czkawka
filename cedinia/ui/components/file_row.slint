@@ -11,6 +11,7 @@ export component FileRow {
     in property <bool>    is_header: false;
     in property <bool>    is_reference: false;
     in property <bool>    is_even: false;
+    in property <bool>    is_focused: false;
     in property <bool>    extra_as_line2: false;
     callback toggle_checked();
     callback long_pressed();
@@ -48,20 +49,27 @@ export component FileRow {
             ? CediniaColors.row_header
             : root.is_reference
                 ? CediniaColors.row_header.brighter(0.35)
-                : root.checked
-                    ? CediniaColors.row_selected
-                    : root.is_even ? CediniaColors.row_alt : CediniaColors.row_normal;
-        animate background { duration: 80ms; }
+                : root.is_focused
+                    ? CediniaColors.accent_muted
+                    : root.checked
+                        ? CediniaColors.row_selected
+                        : root.is_even ? CediniaColors.row_alt : CediniaColors.row_normal;
+        border-width: root.is_focused && !root.is_header ? 2px : 0px;
+        border-color: CediniaColors.accent_light;
+        animate background { duration: 180ms; }
+        animate border-width { duration: 140ms; }
 
-        // Left accent bar - muted for reference, coloured for selected, hidden otherwise
+        // Left accent bar - muted for reference, brighter/wider when jump-focused, coloured for selected
         if !root.is_header : Rectangle {
             x: 0;
             y: 0;
-            width: 4px;
+            width: root.is_focused ? 6px : 4px;
             height: parent.height;
             background: root.is_reference
                 ? CediniaColors.text_secondary.with-alpha(0.4)
-                : root.checked ? CediniaColors.accent : transparent;
+                : root.is_focused
+                    ? CediniaColors.accent_light
+                    : root.checked ? CediniaColors.accent : transparent;
         }
 
         ta := TouchArea {

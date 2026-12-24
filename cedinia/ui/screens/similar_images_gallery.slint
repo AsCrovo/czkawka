@@ -5,6 +5,7 @@ import { AppState, SimilarImagesSettings } from "../globals/app_state.slint";
 import { StatusChip } from "../components/status_chip.slint";
 import { TouchButton } from "../components/buttons/touch_button.slint";
 import { ContextMenuSheet } from "../components/context_menu_sheet.slint";
+import { JumpSelectedFab } from "../components/jump_selected_fab.slint";
 import { ScanFab } from "../components/scan_fab.slint";
 import { EmptyState } from "../components/empty_state.slint";
 import { ScrimDialog } from "../components/scrim_dialog.slint";
@@ -46,6 +47,7 @@ component GalleryImageCell {
     in property <int>    flat_idx;
     in property <bool>   checked: false;
     in property <bool>   is_reference: false;
+    in property <bool>   is_focused: false;
 
     // Set to true when the horizontal or vertical SwipeGestureHandler claims
     // the pointer gesture.  Once either SGR is swiping it stops forwarding
@@ -140,98 +142,107 @@ component GalleryImageCell {
         }
     }
 
-    VerticalLayout {
-        padding: 4px;
-        spacing: 4px;
+    Rectangle {
+        border-radius: 10px;
+        background: root.is_focused ? CediniaColors.accent.with-alpha(0.22) : transparent;
+        border-width: root.is_focused ? 2px : 0px;
+        border-color: CediniaColors.accent_light;
+        animate background { duration: 180ms; }
+        animate border-width { duration: 140ms; }
 
+        VerticalLayout {
+            padding: 4px;
+            spacing: 4px;
 
-        Rectangle {
-            height: 140px;
-            border-radius: 8px;
-            clip: true;
-            background: CediniaColors.bg_elevated;
-
-            Image {
-                width: parent.width;
-                height: parent.height;
-                source: root.thumbnail;
-                image-fit: SimilarImagesSettings.gallery_image_fit_cover ? ImageFit.cover : ImageFit.contain;
-            }
 
             Rectangle {
+                height: 140px;
                 border-radius: 8px;
-                background: ta.pressed ? CediniaColors.tile_press : transparent;
-            }
+                clip: true;
+                background: CediniaColors.bg_elevated;
 
-            // Border drawn after the image so it is not covered by it.
-            Rectangle {
-                border-radius: 8px;
-                border-width: (root.checked || root.is_reference) ? 3px : 0px;
-                border-color: root.is_reference ? CediniaColors.reference_border : CediniaColors.accent;
-                background: transparent;
-                animate border-width { duration: 100ms; }
-            }
+                Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: root.thumbnail;
+                    image-fit: SimilarImagesSettings.gallery_image_fit_cover ? ImageFit.cover : ImageFit.contain;
+                }
 
-            if root.checked : Rectangle {
-                x: parent.width - 30px;
-                y: 6px;
-                width: 24px;
-                height: 24px;
-                border-radius: 12px;
-                background: CediniaColors.accent;
-                z: 5;
-                Text {
-                    text: Translations.ok_text;
-                    color: CediniaColors.fg_on_accent;
-                    font-size: Fonts.caption;
-                    font-weight: Fonts.bold;
-                    horizontal-alignment: TextHorizontalAlignment.center;
-                    vertical-alignment: TextVerticalAlignment.center;
+                Rectangle {
+                    border-radius: 8px;
+                    background: ta.pressed ? CediniaColors.tile_press : transparent;
+                }
+
+                // Border drawn after the image so it is not covered by it.
+                Rectangle {
+                    border-radius: 8px;
+                    border-width: root.is_focused ? 4px : (root.checked || root.is_reference) ? 3px : 0px;
+                    border-color: root.is_focused ? CediniaColors.accent_light : root.is_reference ? CediniaColors.reference_border : CediniaColors.accent;
+                    background: transparent;
+                    animate border-width { duration: 100ms; }
+                }
+
+                if root.checked : Rectangle {
+                    x: parent.width - 30px;
+                    y: 6px;
+                    width: 24px;
+                    height: 24px;
+                    border-radius: 12px;
+                    background: CediniaColors.accent;
+                    z: 5;
+                    Text {
+                        text: Translations.ok_text;
+                        color: CediniaColors.fg_on_accent;
+                        font-size: Fonts.caption;
+                        font-weight: Fonts.bold;
+                        horizontal-alignment: TextHorizontalAlignment.center;
+                        vertical-alignment: TextVerticalAlignment.center;
+                    }
                 }
             }
-        }
 
-        Rectangle {
-            clip: true;
-            height: min(name_text.preferred-height, 27px);
-            name_text := Text {
-                width: parent.width;
-                text: root.img_name;
-                font-size: Fonts.caption;
-                color: root.checked ? CediniaColors.accent_light : CediniaColors.text_primary;
-                wrap: word-wrap;
-                horizontal-alignment: TextHorizontalAlignment.center;
-            }
-        }
-        // Size and path grouped together with tight spacing so there is no
-        // visible gap between the file-size line and the directory line.
-        VerticalLayout {
-            spacing: 0px;
-
-            Text {
-                text: root.img_val_str.length > 4 && root.img_val_str[4] != ""
-                    ? root.img_size + "  " + root.img_val_str[4]
-                    : root.img_size;
-                font-size: Fonts.micro;
-                color: CediniaColors.text_secondary;
-                horizontal-alignment: TextHorizontalAlignment.center;
-                wrap: no-wrap;
-                overflow: TextOverflow.elide;
-            }
-            if root.img_val_str.length > 1 && root.img_val_str[1] != "" : Rectangle {
+            Rectangle {
                 clip: true;
-                // Cap at ~3 lines (≈ 40 px at 10 px font + line spacing).
-                height: min(path_text.preferred-height, 40px);
-                path_text := Text {
+                height: min(name_text.preferred-height, 27px);
+                name_text := Text {
                     width: parent.width;
-                    text: root.img_val_str[1];
-                    font-size: Fonts.micro;
-                    color: CediniaColors.text_disabled;
+                    text: root.img_name;
+                    font-size: Fonts.caption;
+                    color: root.checked ? CediniaColors.accent_light : CediniaColors.text_primary;
                     wrap: word-wrap;
-                    // top: always show the beginning of the path, never the middle.
-                    vertical-alignment: TextVerticalAlignment.top;
-                    // left: paths read naturally left-to-right.
-                    horizontal-alignment: TextHorizontalAlignment.left;
+                    horizontal-alignment: TextHorizontalAlignment.center;
+                }
+            }
+            // Size and path grouped together with tight spacing so there is no
+            // visible gap between the file-size line and the directory line.
+            VerticalLayout {
+                spacing: 0px;
+
+                Text {
+                    text: root.img_val_str.length > 4 && root.img_val_str[4] != ""
+                        ? root.img_size + "  " + root.img_val_str[4]
+                        : root.img_size;
+                    font-size: Fonts.micro;
+                    color: CediniaColors.text_secondary;
+                    horizontal-alignment: TextHorizontalAlignment.center;
+                    wrap: no-wrap;
+                    overflow: TextOverflow.elide;
+                }
+                if root.img_val_str.length > 1 && root.img_val_str[1] != "" : Rectangle {
+                    clip: true;
+                    // Cap at ~3 lines (≈ 40 px at 10 px font + line spacing).
+                    height: min(path_text.preferred-height, 40px);
+                    path_text := Text {
+                        width: parent.width;
+                        text: root.img_val_str[1];
+                        font-size: Fonts.micro;
+                        color: CediniaColors.text_disabled;
+                        wrap: word-wrap;
+                        // top: always show the beginning of the path, never the middle.
+                        vertical-alignment: TextVerticalAlignment.top;
+                        // left: paths read naturally left-to-right.
+                        horizontal-alignment: TextHorizontalAlignment.left;
+                    }
                 }
             }
         }
@@ -302,7 +313,10 @@ component GalleryToggleBar {
                 min_h: 36px;
                 bg: CediniaColors.bg_elevated;
                 fg: CediniaColors.text_secondary;
-                clicked => { AppState.similar_images_gallery_mode = false; }
+                clicked => {
+                    AppState.reset_jump_selected();
+                    AppState.similar_images_gallery_mode = false;
+                }
             }
         }
     }
@@ -319,6 +333,24 @@ export component SimilarImagesGallery {
     property <string> ctx_item_name:    "";
 
     property <bool> _h_locked: false;
+
+    // Restart focus highlight flash on every jump click (even when repeating a single checked item).
+    property <int> _jump_timer_seq: AppState.jump_selected_seq;
+    changed _jump_timer_seq => {
+        if (AppState.jump_selected_pos > 0) {
+            jump_highlight_timer.running = true;
+            jump_highlight_timer.restart();
+        }
+    }
+
+    jump_highlight_timer := Timer {
+        interval: 1800ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            AppState.jump_highlight_active = false;
+        }
+    }
 
 
     VerticalLayout {
@@ -344,100 +376,134 @@ export component SimilarImagesGallery {
         if groups.length > 0 : gallery_scroll := ListView {
             vertical-stretch: 1.0;
 
-            for group[group_idx] in root.groups : VerticalLayout {
-                padding-left: 8px;
-                padding-right: 8px;
-                padding-top: 8px;
-                padding-bottom: 4px;
-                spacing: 6px;
-
-                Rectangle {
-                    height: 34px;
-                    border-radius: 8px;
-                    background: CediniaColors.accent.with-alpha(0.85);
-
-                    // Group label (leaves room for the Compare button on the right)
-                    Text {
-                        x: 12px;
-                        y: 0px;
-                        height: parent.height;
-                        width: parent.width - 24px - compare_btn.width - 8px;
-                        text: group.label;
-                        color: CediniaColors.fg_on_accent;
-                        font-size: Fonts.body_lg;
-                        font-weight: Fonts.bold;
-                        vertical-alignment: TextVerticalAlignment.center;
-                        overflow: TextOverflow.elide;
-                    }
-
-                    // Compare button (right-aligned inside the header)
-                    compare_btn := GroupCompareBtn {
-                        group_idx: group_idx;
-                        x: parent.width - self.width - 6px;
-                        y: (parent.height - self.height) / 2;
-                    }
+            property <int> _jump_seq: AppState.jump_selected_seq;
+            changed _jump_seq => {
+                if (AppState.jump_selected_pos > 0) {
+                    self.content-y = -AppState.jump_scroll_y;
                 }
+            }
 
-                sgr := SwipeGestureHandler {
-                    property <length> committed_x: 0px;
-                    handle-swipe-left: true;
-                    handle-swipe-right: true;
-                    height: 244px;
-                    swiped => {
-                        // Horizontal gesture finished - release the lock so the
-                        // outer ListView can handle verticals again.
-                        root._h_locked = false;
-                        self.committed_x = self.committed_x + self.current-position.x - self.pressed-position.x;
-                        if self.committed_x > 0px { self.committed_x = 0px; }
-                        if hl.preferred-width <= sgr.width {
-                            self.committed_x = 0px;
-                        } else if self.committed_x < -(hl.preferred-width - sgr.width) {
-                            self.committed_x = -(hl.preferred-width - sgr.width);
+            // Fixed 303px height must stay in sync with jump_selected::GALLERY_GROUP_HEIGHT.
+            for group[group_idx] in root.groups : Rectangle {
+                height: 303px;
+                border-radius: 10px;
+                background: (AppState.jump_highlight_active && AppState.jump_gallery_group_idx == group_idx)
+                    ? CediniaColors.accent.with-alpha(0.06)
+                    : transparent;
+                border-width: (AppState.jump_highlight_active && AppState.jump_gallery_group_idx == group_idx)
+                    ? 2px
+                    : 0px;
+                border-color: CediniaColors.accent_light.with-alpha(0.8);
+                animate background { duration: 180ms; }
+                animate border-width { duration: 140ms; }
+
+                VerticalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    padding-top: 8px;
+                    padding-bottom: 4px;
+                    spacing: 6px;
+
+                    Rectangle {
+                        height: 34px;
+                        border-radius: 8px;
+                        background: CediniaColors.accent.with-alpha(0.85);
+
+                        // Group label (leaves room for the Compare button on the right)
+                        Text {
+                            x: 12px;
+                            y: 0px;
+                            height: parent.height;
+                            width: parent.width - 24px - compare_btn.width - 8px;
+                            text: group.label;
+                            color: CediniaColors.fg_on_accent;
+                            font-size: Fonts.body_lg;
+                            font-weight: Fonts.bold;
+                            vertical-alignment: TextVerticalAlignment.center;
+                            overflow: TextOverflow.elide;
+                        }
+
+                        // Compare button (right-aligned inside the header)
+                        compare_btn := GroupCompareBtn {
+                            group_idx: group_idx;
+                            x: parent.width - self.width - 6px;
+                            y: (parent.height - self.height) / 2;
                         }
                     }
-                    Rectangle {
-                        clip: true;
-                        hl := HorizontalLayout {
-                            property <length> live_offset: 0px;
-                            x: sgr.committed_x + live_offset;
-                            alignment: LayoutAlignment.start;
-                            spacing: 6px;
-                            states [
-                                swiping when sgr.swiping : {
-                                    live_offset: sgr.current-position.x - sgr.pressed-position.x;
-                                }
-                            ]
-                            for img in group.items : GalleryImageCell {
-                                thumbnail:       img.thumbnail;
-                                img_name:        img.name;
-                                img_size:        img.size;
-                                img_val_str:     img.val_str;
-                                img_full_path:   img.full_path;
-                                flat_idx:        img.flat_idx;
-                                checked:         img.checked;
-                                is_reference:    img.is_reference;
-                                // Cancel long-press when either the horizontal or the
-                                any_sgr_swiping: sgr.swiping;
-                                cell_long_pressed(f, d, n) => {
-                                    root.ctx_open_file   = f;
-                                    root.ctx_open_folder = d;
-                                    root.ctx_item_name   = n;
-                                    root.ctx_open_visible = true;
+
+                    sgr := SwipeGestureHandler {
+                        property <length> committed_x: 0px;
+                        property <int> _row_jump_seq: AppState.jump_selected_seq;
+                        init => {
+                            if (AppState.jump_gallery_group_idx == group_idx && AppState.jump_selected_pos > 0) {
+                                self.committed_x = -AppState.jump_scroll_x;
+                            }
+                        }
+                        changed _row_jump_seq => {
+                            if (AppState.jump_gallery_group_idx == group_idx && AppState.jump_selected_pos > 0) {
+                                self.committed_x = -AppState.jump_scroll_x;
+                            }
+                        }
+                        handle-swipe-left: true;
+                        handle-swipe-right: true;
+                        height: 244px;
+                        swiped => {
+                            // Horizontal gesture finished - release the lock so the
+                            // outer ListView can handle verticals again.
+                            root._h_locked = false;
+                            self.committed_x = self.committed_x + self.current-position.x - self.pressed-position.x;
+                            if self.committed_x > 0px { self.committed_x = 0px; }
+                            if hl.preferred-width <= sgr.width {
+                                self.committed_x = 0px;
+                            } else if self.committed_x < -(hl.preferred-width - sgr.width) {
+                                self.committed_x = -(hl.preferred-width - sgr.width);
+                            }
+                        }
+                        Rectangle {
+                            clip: true;
+                            hl := HorizontalLayout {
+                                property <length> live_offset: 0px;
+                                x: sgr.committed_x + live_offset;
+                                alignment: LayoutAlignment.start;
+                                spacing: 6px;
+                                states [
+                                    swiping when sgr.swiping : {
+                                        live_offset: sgr.current-position.x - sgr.pressed-position.x;
+                                    }
+                                ]
+                                for img[item_idx] in group.items : GalleryImageCell {
+                                    thumbnail:       img.thumbnail;
+                                    img_name:        img.name;
+                                    img_size:        img.size;
+                                    img_val_str:     img.val_str;
+                                    img_full_path:   img.full_path;
+                                    flat_idx:        img.flat_idx;
+                                    checked:         img.checked;
+                                    is_reference:    img.is_reference;
+                                    is_focused:      AppState.jump_highlight_active && AppState.jump_gallery_group_idx == group_idx && AppState.jump_gallery_item_idx == item_idx;
+                                    // Cancel long-press when either the horizontal or the
+                                    any_sgr_swiping: sgr.swiping;
+                                    cell_long_pressed(f, d, n) => {
+                                        root.ctx_open_file   = f;
+                                        root.ctx_open_folder = d;
+                                        root.ctx_item_name   = n;
+                                        root.ctx_open_visible = true;
+                                    }
                                 }
                             }
                         }
                     }
-                }
 
-                // Track horizontal swipe state.
-                // Safe: depends only on sgr.swiping - no layout properties.
-                property <bool> _row_swiping: sgr.swiping;
-                changed _row_swiping => {
-                    if _row_swiping { root._h_locked = true; }
-                    // Do NOT clear on false - only swiped() clears the lock.
-                }
+                    // Track horizontal swipe state.
+                    // Safe: depends only on sgr.swiping - no layout properties.
+                    property <bool> _row_swiping: sgr.swiping;
+                    changed _row_swiping => {
+                        if _row_swiping { root._h_locked = true; }
+                        // Do NOT clear on false - only swiped() clears the lock.
+                    }
 
-                Rectangle { height: 1px; background: CediniaColors.divider; }
+                    Rectangle { height: 1px; background: CediniaColors.divider; }
+                }
             }
         }
     }
@@ -685,6 +751,16 @@ export component SimilarImagesGallery {
         }
     }
 
+
+    if groups.length > 0 && AppState.selected_count > 0 : JumpSelectedFab {
+        x: 16px;
+        y: root.height - self.height - 22px;
+        max_w: max(120px, root.width - 104px);
+        z: 20;
+        clicked => {
+            AppState.jump_to_next_selected(max(0px, root.height - 52px), max(0px, root.width - 16px));
+        }
+    }
 
     ScanFab {
         x: root.width - self.width - 16px;

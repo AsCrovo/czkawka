@@ -7,6 +7,7 @@ import { FileRow } from "../components/file_row.slint";
 import { StatusChip } from "../components/status_chip.slint";
 import { TouchButton } from "../components/buttons/touch_button.slint";
 import { ContextMenuSheet } from "../components/context_menu_sheet.slint";
+import { JumpSelectedFab } from "../components/jump_selected_fab.slint";
 import { ScanFab } from "../components/scan_fab.slint";
 import { EmptyState } from "../components/empty_state.slint";
 import { ScrimDialog } from "../components/scrim_dialog.slint";
@@ -38,6 +39,24 @@ export component ResultsList {
     property <string> ctx_open_file:    "";
     property <string> ctx_open_folder:  "";
     property <string> ctx_item_name:    "";
+
+    // Restart focus highlight flash on every jump click (even when repeating a single checked item).
+    property <int> _jump_timer_seq: AppState.jump_selected_seq;
+    changed _jump_timer_seq => {
+        if (AppState.jump_selected_pos > 0) {
+            jump_highlight_timer.running = true;
+            jump_highlight_timer.restart();
+        }
+    }
+
+    jump_highlight_timer := Timer {
+        interval: 1800ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            AppState.jump_highlight_active = false;
+        }
+    }
 
 
     VerticalLayout {
@@ -119,7 +138,10 @@ export component ResultsList {
                     min_h: 36px;
                     bg: CediniaColors.bg_elevated;
                     fg: CediniaColors.text_secondary;
-                    clicked => { AppState.similar_images_gallery_mode = !AppState.similar_images_gallery_mode; }
+                    clicked => {
+                        AppState.reset_jump_selected();
+                        AppState.similar_images_gallery_mode = !AppState.similar_images_gallery_mode;
+                    }
                 }
             }
         }
@@ -127,6 +149,13 @@ export component ResultsList {
 
         if entries.length > 0 : ListView {
             vertical-stretch: 1.0;
+
+            property <int> _jump_seq: AppState.jump_selected_seq;
+            changed _jump_seq => {
+                if (AppState.jump_selected_pos > 0) {
+                    self.content-y = -AppState.jump_scroll_y;
+                }
+            }
 
             for entry[idx] in entries : FileRow {
                 name:           entry.val_str[FileEntryIdx.name_idx];
@@ -137,6 +166,7 @@ export component ResultsList {
                 is_header:      entry.is_header;
                 is_reference:   entry.is_reference;
                 is_even:        mod(idx, 2) == 0;
+                is_focused:     AppState.jump_highlight_active && AppState.jump_selected_idx == idx;
                 extra_as_line2: root.extra_as_line2 && !entry.is_header;
                 toggle_checked => { AppState.toggle_file_checked(idx); }
                 open_item   => { AppState.open_path(entry.val_str[FileEntryIdx.path_idx] == "" ? entry.val_str[FileEntryIdx.name_idx] : entry.val_str[FileEntryIdx.path_idx] + "/" + entry.val_str[FileEntryIdx.name_idx]); }
@@ -344,6 +374,16 @@ export component ResultsList {
     }
 
 
+
+    if entries.length > 0 && AppState.selected_count > 0 : JumpSelectedFab {
+        x: 16px;
+        y: root.height - self.height - 22px;
+        max_w: max(120px, root.width - 104px);
+        z: 20;
+        clicked => {
+            AppState.jump_to_next_selected(max(0px, root.height - 52px), max(0px, root.width));
+        }
+    }
 
     ScanFab {
         x: root.width - self.width - 16px;

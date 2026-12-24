@@ -99,6 +99,7 @@ fn rebuild_similar_images_pruning(win: &MainWindow, removed: &std::collections::
     win.set_similar_images_model(ModelRc::new(VecModel::from(new_flat)));
     win.set_similar_images_groups(ModelRc::new(VecModel::from(new_groups)));
     win.global::<AppState>().set_selected_count(0);
+    crate::jump_selected::reset_jump_state(win);
 }
 
 /// Pure core of the gallery rebuild: returns the surviving groups plus the

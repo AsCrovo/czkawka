@@ -291,7 +291,9 @@ fn wire_compare_toggle_checkbox(app: &MainWindow) {
 
         let delta: i64 = if new_checked { 1 } else { -1 };
         let cur = state.get_selected_count() as i64 + delta;
-        state.set_selected_count(cur.max(0) as i32);
+        let new_count = cur.max(0) as i32;
+        state.set_selected_count(new_count);
+        crate::jump_selected::invalidate_jump_position(&app, new_count);
     });
 }
 

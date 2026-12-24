@@ -308,6 +308,7 @@ pub(crate) fn handle_delete_event(win: &MainWindow, event: DeleteEvent) {
                 }
                 vm.set_vec(items);
                 win.global::<AppState>().set_selected_count(0);
+                crate::jump_selected::reset_jump_state(win);
 
                 // Guard by tool: rebuilding for other tools would wipe loaded similar-images results.
                 if tool == ActiveTool::SimilarImages {
@@ -341,6 +342,7 @@ pub(crate) fn handle_delete_event(win: &MainWindow, event: DeleteEvent) {
             let items: Vec<FileEntry> = vm.iter().filter(|e| !e.checked).collect();
             vm.set_vec(items);
             win.global::<AppState>().set_selected_count(0);
+            crate::jump_selected::reset_jump_state(win);
 
             let status = if errors.is_empty() {
                 format!("{} {renamed} {}", crate::flc!("renamed_prefix"), crate::flc!("renamed_files_suffix"))
@@ -381,6 +383,7 @@ pub(crate) fn handle_delete_event(win: &MainWindow, event: DeleteEvent) {
                     .collect();
                 vm.set_vec(items);
                 win.global::<AppState>().set_selected_count(0);
+                crate::jump_selected::reset_jump_state(win);
             }
 
             let status = if errors.is_empty() {

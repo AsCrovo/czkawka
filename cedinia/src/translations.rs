@@ -320,6 +320,9 @@ pub(crate) fn translate_items(app: &MainWindow) {
     t.set_smart_select_keep_no_dedup_text(flc!("smart_select_keep_no_dedup").into());
     t.set_smart_select_apply_text(flc!("smart_select_apply").into());
 
+    // Quick jump to next selected
+    t.set_jump_selected_text(flc!("jump_selected").into());
+
     use std::fmt::Debug;
 
     use crate::settings::gui_settings_values::StringComboBoxItem;

@@ -137,6 +137,18 @@ export global AppState {
     in-out property <string>     bottom_sheet_title: "";
     in-out property <int>        selected_count: 0;
 
+    // ---- Quick jump to next selected ----
+    in-out property <int>        jump_selected_idx:      -1;
+    in-out property <int>        jump_gallery_group_idx: -1;
+    in-out property <int>        jump_gallery_item_idx:  -1;
+    in-out property <int>        jump_selected_pos:      0;
+    in-out property <int>        jump_selected_seq:      0;
+    in-out property <length>     jump_scroll_y:          0px;
+    in-out property <length>     jump_scroll_x:          0px;
+    in-out property <bool>       jump_highlight_active:  false;
+    callback jump_to_next_selected(length, length);
+    callback reset_jump_selected();
+
 
     in-out property <length> inset_top:    0px;
     in-out property <length> inset_bottom: 0px;

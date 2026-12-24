@@ -417,3 +417,6 @@ smart_select_tb_date_new = Keep newest
 smart_select_tb_date_old = Keep oldest
 smart_select_tb_name_short = Keep shortest name
 smart_select_tb_name_long = Keep longest name
+
+# Quick jump to next selected
+jump_selected = Next

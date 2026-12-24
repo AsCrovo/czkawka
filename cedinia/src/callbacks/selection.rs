@@ -25,6 +25,7 @@ macro_rules! wire_select {
             action(&model);
             sync_gallery_if_similar(&win, tool);
             win.global::<AppState>().set_selected_count(count_checked(&model));
+            crate::jump_selected::reset_jump_state(&win);
         });
     }};
 }
@@ -98,7 +99,9 @@ pub(crate) fn wire_selection(window: &MainWindow, delete_tx: std::sync::mpsc::Se
             if tool == ActiveTool::SimilarImages {
                 sync_gallery_checked_from_flat(&win);
             }
-            win.global::<AppState>().set_selected_count(count_checked(&model));
+            let count = count_checked(&model);
+            win.global::<AppState>().set_selected_count(count);
+            crate::jump_selected::invalidate_jump_position(&win, count);
         });
     }
     {
@@ -443,6 +446,7 @@ fn wire_smart_select(window: &MainWindow) {
 
                 let state = win.global::<AppState>();
                 state.set_selected_count(count_checked(&model));
+                crate::jump_selected::reset_jump_state(&win);
 
                 let has_resolution = tool == ActiveTool::SimilarImages;
                 let opts = Tiebreaker::options_for(has_resolution);

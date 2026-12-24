@@ -106,6 +106,7 @@ fn set_tool_model(weak: Weak<MainWindow>, items: Vec<FileItem>, setter: fn(&Main
     slint::invoke_from_event_loop(move || {
         let win = weak.upgrade().expect("Failed to upgrade app :(");
         setter(&win, make_file_model(items));
+        crate::jump_selected::reset_jump_state(&win);
     })
     .expect("Failed to invoke progress update in event loop");
 }
@@ -152,6 +153,7 @@ impl ScanResultHandler for GuiHandler {
                     let groups = crate::model::build_gallery_groups(&items, &ph);
                     win.set_similar_images_model(make_file_model(items));
                     win.set_similar_images_groups(ModelRc::new(VecModel::from(groups)));
+                    crate::jump_selected::reset_jump_state(&win);
 
                     let mut cancel_guard = thumb_cancel.lock().unwrap();
                     cancel_guard.store(true, Ordering::Relaxed);
@@ -312,6 +314,7 @@ fn run_app_inner(
     wire_permission(&window);
     wire_notification_settings(&window);
     wire_selection(&window, delete_tx, Rc::clone(&delete_stop));
+    crate::jump_selected::wire_jump_selected(&window);
     crate::move_android::wire_move(&window, move_tx);
     wire_directories(&window, included_dirs.clone(), excluded_dirs.clone(), referenced_dirs.clone());
     wire_collect_test(&window);
