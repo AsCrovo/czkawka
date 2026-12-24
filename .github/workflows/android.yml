@@ -26,6 +26,29 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v6
 
+      # Restore before any cargo command so cargo-apk (installed below) also
+      # comes from the cached ~/.cargo/bin. The single shared cache holds the
+      # registry plus dependency artifacts for both build lanes of this job:
+      # host `cargo test -p cedinia --lib` (target/debug) and Android release
+      # `cargo apk build` (target/aarch64-linux-android/release). The lanes
+      # live in separate target subdirectories, so they do not overwrite each
+      # other. Workspace crates and unused registry crates are excluded from
+      # the cache to keep its size bounded, and only master writes the cache.
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: v1-android
+          shared-key: cedinia-apk
+          workspaces: ". -> target"
+          cache-targets: "true"
+          cache-bin: "true"
+          cache-all-crates: "false"
+          cache-workspace-crates: "false"
+          cache-on-failure: "true"
+          # Job-level toolchain constants: changing them starts a fresh cache.
+          env-vars: "NDK_VERSION MIN_SDK_VERSION TARGET_SDK_VERSION"
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+
       - name: Set up Java (required by Android SDK)
         uses: actions/setup-java@v5
         with:
