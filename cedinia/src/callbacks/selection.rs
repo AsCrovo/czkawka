@@ -9,10 +9,10 @@ use crate::callbacks::selection_ops::{
     select_all_except_highest_resolution, select_all_except_largest, select_all_except_lowest_resolution, select_all_except_smallest, select_except_one_per_group,
     select_highest_resolution_per_group, select_largest_per_group, select_lowest_resolution_per_group, select_smallest_per_group, set_all_checked, vm_of,
 };
-use crate::callbacks::smart_select::{FolderMode, SmartItem, SmartSelectPlan, SmartSelectRule, Tiebreaker, evaluate_smart_select, extract_folders};
+use crate::callbacks::smart_select::{FolderMode, SmartItem, SmartSelectPlan, SmartSelectRule, Tiebreaker, evaluate_smart_select, extract_extensions, extract_folders};
 use crate::file_actions::{DeleteEvent, delete_path, execute_clean_exif_selected, execute_delete_selected, execute_rename_bad_names, execute_rename_selected};
 use crate::model::{count_checked, toggle_row};
-use crate::{ActiveTool, AppState, ConfirmPopupAction, FileEntry, MainWindow, SimilarGroupCard, SimilarImageItem, SmartFolderEntry};
+use crate::{ActiveTool, AppState, ConfirmPopupAction, FileEntry, MainWindow, SimilarGroupCard, SimilarImageItem, SmartExtensionEntry, SmartFolderEntry};
 
 macro_rules! wire_select {
     ($window:expr, $setter:ident, $action:expr) => {{
@@ -286,7 +286,36 @@ fn tiebreaker_label(tb: Tiebreaker) -> String {
         Tiebreaker::DateOldestKeep => crate::flc!("smart_select_tb_date_old"),
         Tiebreaker::NameShortestKeep => crate::flc!("smart_select_tb_name_short"),
         Tiebreaker::NameLongestKeep => crate::flc!("smart_select_tb_name_long"),
+        Tiebreaker::ExtensionPreference => crate::flc!("smart_select_tb_ext"),
     }
+}
+
+fn extension_display_label(ext: &str) -> String {
+    if ext.is_empty() {
+        crate::flc!("smart_select_no_ext")
+    } else {
+        format!(".{ext}")
+    }
+}
+
+fn selected_tiebreakers(win: &MainWindow, has_resolution: bool) -> (Tiebreaker, Option<Tiebreaker>) {
+    let state = win.global::<AppState>();
+    let opts = Tiebreaker::options_for(has_resolution);
+    let primary_idx = state.get_smart_select_primary_idx().max(0) as usize;
+    let primary = opts.get(primary_idx).copied().unwrap_or_else(|| Tiebreaker::default_primary(has_resolution));
+    let secondary_idx = state.get_smart_select_secondary_idx().max(0) as usize;
+    let secondary = if secondary_idx > 0 {
+        opts.get(secondary_idx - 1).copied()
+    } else {
+        None
+    };
+    (primary, secondary)
+}
+
+fn sync_extension_panel_visibility(win: &MainWindow, has_resolution: bool) {
+    let (primary, secondary) = selected_tiebreakers(win, has_resolution);
+    let show = primary == Tiebreaker::ExtensionPreference || secondary == Some(Tiebreaker::ExtensionPreference);
+    win.global::<AppState>().set_smart_select_show_extensions(show);
 }
 
 fn build_smart_items(win: &MainWindow, tool: ActiveTool) -> (ModelRc<FileEntry>, Vec<SmartItem>, bool) {
@@ -306,21 +335,25 @@ fn current_smart_rule(win: &MainWindow, has_resolution: bool) -> SmartSelectRule
         }
     }
 
-    let opts = Tiebreaker::options_for(has_resolution);
-    let primary_idx = state.get_smart_select_primary_idx().max(0) as usize;
-    let primary = opts.get(primary_idx).copied().unwrap_or_else(|| Tiebreaker::default_primary(has_resolution));
+    let mut extension_modes: HashMap<String, FolderMode> = HashMap::new();
+    for e in state.get_smart_select_extensions().iter() {
+        let mode = FolderMode::from_i32(e.mode);
+        if mode != FolderMode::Neutral {
+            extension_modes.insert(e.ext.to_string(), mode);
+        }
+    }
 
+    let (primary, secondary) = selected_tiebreakers(win, has_resolution);
     let mut tiebreakers = vec![primary];
-    let secondary_idx = state.get_smart_select_secondary_idx().max(0) as usize;
-    if secondary_idx > 0
-        && let Some(&secondary) = opts.get(secondary_idx - 1)
-        && secondary != primary
+    if let Some(sec) = secondary
+        && sec != primary
     {
-        tiebreakers.push(secondary);
+        tiebreakers.push(sec);
     }
 
     SmartSelectRule {
         folder_modes,
+        extension_modes,
         tiebreakers,
         keep_at_least_one: state.get_smart_select_keep_at_least_one(),
         keep_folder_no_dedup: state.get_smart_select_keep_folder_no_dedup(),
@@ -363,6 +396,17 @@ fn wire_smart_select(window: &MainWindow) {
                 })
                 .collect();
 
+            let extensions: Vec<SmartExtensionEntry> = extract_extensions(&items)
+                .into_iter()
+                .map(|e| SmartExtensionEntry {
+                    label: SharedString::from(extension_display_label(&e.ext)),
+                    ext: SharedString::from(e.ext),
+                    group_count: e.group_count as i32,
+                    item_count: e.item_count as i32,
+                    mode: FolderMode::Neutral.to_i32(),
+                })
+                .collect();
+
             let opts = Tiebreaker::options_for(has_resolution);
             let primary_labels: Vec<SharedString> = opts.iter().map(|&tb| SharedString::from(tiebreaker_label(tb))).collect();
             let mut secondary_labels: Vec<SharedString> = Vec::with_capacity(opts.len() + 1);
@@ -386,10 +430,12 @@ fn wire_smart_select(window: &MainWindow) {
 
             state.set_smart_select_has_resolution(has_resolution);
             state.set_smart_select_folders(ModelRc::new(VecModel::from(folders)));
+            state.set_smart_select_extensions(ModelRc::new(VecModel::from(extensions)));
             state.set_smart_select_primary_options(ModelRc::new(VecModel::from(primary_labels)));
             state.set_smart_select_secondary_options(ModelRc::new(VecModel::from(secondary_labels)));
             state.set_smart_select_primary_idx(primary_idx);
             state.set_smart_select_secondary_idx(secondary_idx);
+            sync_extension_panel_visibility(&win, has_resolution);
             let _ = compute_and_update_preview(&win);
             state.set_smart_select_visible(true);
         });
@@ -424,8 +470,38 @@ fn wire_smart_select(window: &MainWindow) {
     }
     {
         let weak = window.as_weak();
+        window.global::<AppState>().on_smart_select_cycle_extension(move |idx| {
+            let win = weak.upgrade().expect("MainWindow dropped in on_smart_select_cycle_extension");
+            let state = win.global::<AppState>();
+            let exts = state.get_smart_select_extensions();
+            let mut entry = exts
+                .row_data(idx as usize)
+                .unwrap_or_else(|| panic!("smart_select_cycle_extension: index {idx} out of bounds (row_count={})", exts.row_count()));
+            entry.mode = FolderMode::from_i32(entry.mode).next().to_i32();
+            exts.set_row_data(idx as usize, entry);
+            let _ = compute_and_update_preview(&win);
+        });
+    }
+    {
+        let weak = window.as_weak();
+        window.global::<AppState>().on_smart_select_reset_extensions(move || {
+            let win = weak.upgrade().expect("MainWindow dropped in on_smart_select_reset_extensions");
+            let state = win.global::<AppState>();
+            let exts = state.get_smart_select_extensions();
+            let mut updated: Vec<SmartExtensionEntry> = exts.iter().collect();
+            for e in &mut updated {
+                e.mode = FolderMode::Neutral.to_i32();
+            }
+            state.set_smart_select_extensions(ModelRc::new(VecModel::from(updated)));
+            let _ = compute_and_update_preview(&win);
+        });
+    }
+    {
+        let weak = window.as_weak();
         window.global::<AppState>().on_smart_select_rule_changed(move || {
             let win = weak.upgrade().expect("MainWindow dropped in on_smart_select_rule_changed");
+            let has_resolution = win.global::<AppState>().get_active_tool() == ActiveTool::SimilarImages;
+            sync_extension_panel_visibility(&win, has_resolution);
             let _ = compute_and_update_preview(&win);
         });
     }

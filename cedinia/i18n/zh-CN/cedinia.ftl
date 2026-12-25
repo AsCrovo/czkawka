@@ -360,6 +360,10 @@ smart_select_folders_label = 文件夹偏好（点击切换）
 smart_select_reset = 重置
 smart_select_single_folder_hint = 当前结果均在同一文件夹，将直接按下方回退规则勾选。
 smart_select_group_unit = 组
+smart_select_item_unit = 项
+smart_select_extensions_label = 扩展名偏好（点击切换）
+smart_select_single_ext_hint = 当前结果只有一种扩展名。
+smart_select_no_ext = 无扩展名
 smart_select_mode_keep = 保留
 smart_select_mode_neutral = 不限
 smart_select_mode_select = 勾选
@@ -378,6 +382,7 @@ smart_select_tb_date_new = 保留最新修改
 smart_select_tb_date_old = 保留最旧修改
 smart_select_tb_name_short = 保留最短文件名
 smart_select_tb_name_long = 保留最长文件名
+smart_select_tb_ext = 按扩展名偏好
 
 # 快速跳转到下一个已选中
 jump_selected = 下一个

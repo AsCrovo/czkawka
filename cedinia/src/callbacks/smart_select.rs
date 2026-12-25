@@ -54,6 +54,7 @@ pub enum Tiebreaker {
     DateOldestKeep,
     NameShortestKeep,
     NameLongestKeep,
+    ExtensionPreference,
 }
 
 impl Tiebreaker {
@@ -67,6 +68,7 @@ impl Tiebreaker {
             Tiebreaker::DateOldestKeep => "date_oldest",
             Tiebreaker::NameShortestKeep => "name_shortest",
             Tiebreaker::NameLongestKeep => "name_longest",
+            Tiebreaker::ExtensionPreference => "extension_preference",
         }
     }
 
@@ -80,6 +82,7 @@ impl Tiebreaker {
             "date_oldest" => Some(Tiebreaker::DateOldestKeep),
             "name_shortest" => Some(Tiebreaker::NameShortestKeep),
             "name_longest" => Some(Tiebreaker::NameLongestKeep),
+            "extension_preference" => Some(Tiebreaker::ExtensionPreference),
             _ => None,
         }
     }
@@ -95,6 +98,7 @@ impl Tiebreaker {
                 Tiebreaker::DateOldestKeep,
                 Tiebreaker::NameShortestKeep,
                 Tiebreaker::NameLongestKeep,
+                Tiebreaker::ExtensionPreference,
             ]
         } else {
             &[
@@ -104,6 +108,7 @@ impl Tiebreaker {
                 Tiebreaker::DateOldestKeep,
                 Tiebreaker::NameShortestKeep,
                 Tiebreaker::NameLongestKeep,
+                Tiebreaker::ExtensionPreference,
             ]
         }
     }
@@ -191,6 +196,7 @@ impl SmartItem {
 #[derive(Debug, Clone)]
 pub struct SmartSelectRule {
     pub folder_modes: HashMap<String, FolderMode>,
+    pub extension_modes: HashMap<String, FolderMode>,
     pub tiebreakers: Vec<Tiebreaker>,
     pub keep_at_least_one: bool,
     pub keep_folder_no_dedup: bool,
@@ -200,6 +206,7 @@ impl Default for SmartSelectRule {
     fn default() -> Self {
         Self {
             folder_modes: HashMap::new(),
+            extension_modes: HashMap::new(),
             tiebreakers: vec![Tiebreaker::ResolutionHighestKeep, Tiebreaker::NameShortestKeep],
             keep_at_least_one: true,
             keep_folder_no_dedup: false,
@@ -223,12 +230,26 @@ pub struct FolderStat {
     pub item_count: usize,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExtensionStat {
+    pub ext: String,
+    pub group_count: usize,
+    pub item_count: usize,
+}
+
 pub fn file_stem_len(name: &str) -> usize {
     let stem = name.rsplit_once('.').map_or(name, |(s, _)| if s.is_empty() { name } else { s });
     stem.chars().count()
 }
 
-pub fn compare_tiebreaker(tb: Tiebreaker, a: &SmartItem, b: &SmartItem) -> Ordering {
+pub fn file_ext_normalized(name: &str) -> String {
+    match name.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() && !ext.is_empty() => ext.to_ascii_lowercase(),
+        _ => String::new(),
+    }
+}
+
+pub fn compare_tiebreaker(tb: Tiebreaker, a: &SmartItem, b: &SmartItem, ext_modes: &HashMap<String, FolderMode>) -> Ordering {
     match tb {
         Tiebreaker::ResolutionHighestKeep => (b.width * b.height).cmp(&(a.width * a.height)),
         Tiebreaker::ResolutionLowestKeep => (a.width * a.height).cmp(&(b.width * b.height)),
@@ -238,6 +259,13 @@ pub fn compare_tiebreaker(tb: Tiebreaker, a: &SmartItem, b: &SmartItem) -> Order
         Tiebreaker::DateOldestKeep => a.mod_secs.cmp(&b.mod_secs),
         Tiebreaker::NameShortestKeep => file_stem_len(&a.name).cmp(&file_stem_len(&b.name)),
         Tiebreaker::NameLongestKeep => file_stem_len(&b.name).cmp(&file_stem_len(&a.name)),
+        Tiebreaker::ExtensionPreference => {
+            let ext_a = file_ext_normalized(&a.name);
+            let ext_b = file_ext_normalized(&b.name);
+            let rank_a = ext_modes.get(&ext_a).copied().unwrap_or(FolderMode::Neutral).rank();
+            let rank_b = ext_modes.get(&ext_b).copied().unwrap_or(FolderMode::Neutral).rank();
+            rank_a.cmp(&rank_b)
+        }
     }
 }
 
@@ -302,6 +330,40 @@ pub fn extract_folders(items: &[SmartItem]) -> Vec<FolderStat> {
     out
 }
 
+pub fn extract_extensions(items: &[SmartItem]) -> Vec<ExtensionStat> {
+    let mut stats: HashMap<String, (usize, usize)> = HashMap::new();
+    let mut i = 0;
+
+    while i < items.len() {
+        if items[i].is_header {
+            let group_end = items[i + 1..].iter().position(|e| e.is_header).map_or(items.len(), |p| i + 1 + p);
+            let mut seen_in_group: HashSet<String> = HashSet::new();
+            for item in &items[i + 1..group_end] {
+                if item.is_reference || item.is_header {
+                    continue;
+                }
+                let ext = file_ext_normalized(&item.name);
+                let entry = stats.entry(ext.clone()).or_insert((0, 0));
+                entry.1 += 1;
+                if seen_in_group.insert(ext) {
+                    entry.0 += 1;
+                }
+            }
+            i = group_end;
+            continue;
+        }
+        i += 1;
+    }
+
+    let mut out: Vec<ExtensionStat> = stats
+        .into_iter()
+        .map(|(ext, (group_count, item_count))| ExtensionStat { ext, group_count, item_count })
+        .collect();
+
+    out.sort_by(|a, b| Reverse(a.group_count).cmp(&Reverse(b.group_count)).then_with(|| Reverse(a.item_count).cmp(&Reverse(b.item_count))).then_with(|| a.ext.cmp(&b.ext)));
+    out
+}
+
 pub fn evaluate_smart_select(items: &[SmartItem], rule: &SmartSelectRule) -> SmartSelectPlan {
     let mut checked = vec![false; items.len()];
     let mut selected_count = 0usize;
@@ -331,7 +393,7 @@ pub fn evaluate_smart_select(items: &[SmartItem], rule: &SmartSelectRule) -> Sma
                     return ord;
                 }
                 for &tb in &rule.tiebreakers {
-                    ord = compare_tiebreaker(tb, &items[a], &items[b]);
+                    ord = compare_tiebreaker(tb, &items[a], &items[b], &rule.extension_modes);
                     if ord != Ordering::Equal {
                         return ord;
                     }
@@ -483,6 +545,7 @@ mod tests {
         ];
         let rule = SmartSelectRule {
             folder_modes: modes(&[("/A", FolderMode::Neutral)]),
+            extension_modes: HashMap::new(),
             tiebreakers: vec![Tiebreaker::ResolutionHighestKeep, Tiebreaker::NameShortestKeep],
             keep_at_least_one: true,
             keep_folder_no_dedup: false,
@@ -504,6 +567,7 @@ mod tests {
         ];
         let strict = SmartSelectRule {
             folder_modes: modes(&[("/A", FolderMode::PreferKeep)]),
+            extension_modes: HashMap::new(),
             tiebreakers: vec![Tiebreaker::SizeLargestKeep],
             keep_at_least_one: true,
             keep_folder_no_dedup: false,
@@ -530,6 +594,7 @@ mod tests {
         ];
         let guarded = SmartSelectRule {
             folder_modes: modes(&[("/A", FolderMode::PreferSelect), ("/B", FolderMode::PreferSelect)]),
+            extension_modes: HashMap::new(),
             tiebreakers: vec![Tiebreaker::SizeLargestKeep],
             keep_at_least_one: true,
             keep_folder_no_dedup: false,
@@ -556,6 +621,7 @@ mod tests {
             for no_dedup in [false, true] {
                 let rule = SmartSelectRule {
                     folder_modes: modes(&[("/A", FolderMode::PreferSelect), ("/B", b_mode)]),
+                    extension_modes: HashMap::new(),
                     tiebreakers: vec![Tiebreaker::ResolutionHighestKeep, Tiebreaker::SizeLargestKeep],
                     keep_at_least_one: true,
                     keep_folder_no_dedup: no_dedup,
@@ -575,6 +641,7 @@ mod tests {
         ];
         let strict = SmartSelectRule {
             folder_modes: modes(&[("/A", FolderMode::PreferKeep), ("/B", FolderMode::PreferSelect)]),
+            extension_modes: HashMap::new(),
             tiebreakers: vec![Tiebreaker::DateNewestKeep],
             keep_at_least_one: true,
             keep_folder_no_dedup: false,
@@ -601,6 +668,7 @@ mod tests {
         ];
         let strict = SmartSelectRule {
             folder_modes: modes(&[("/A", FolderMode::PreferSelect), ("/B", FolderMode::PreferKeep)]),
+            extension_modes: HashMap::new(),
             tiebreakers: vec![Tiebreaker::SizeLargestKeep],
             keep_at_least_one: true,
             keep_folder_no_dedup: false,
@@ -624,6 +692,7 @@ mod tests {
         ];
         let strict = SmartSelectRule {
             folder_modes: modes(&[("/A", FolderMode::PreferKeep)]),
+            extension_modes: HashMap::new(),
             tiebreakers: vec![Tiebreaker::SizeLargestKeep],
             keep_at_least_one: true,
             keep_folder_no_dedup: false,
@@ -655,6 +724,7 @@ mod tests {
         ];
         let rule = SmartSelectRule {
             folder_modes: HashMap::new(),
+            extension_modes: HashMap::new(),
             tiebreakers: vec![Tiebreaker::SizeLargestKeep, Tiebreaker::DateOldestKeep, Tiebreaker::NameShortestKeep],
             keep_at_least_one: true,
             keep_folder_no_dedup: false,
@@ -705,5 +775,153 @@ mod tests {
             item("/a", "lo.jpg", 500, 100, 500, 500),
         ];
         assert_eq!(evaluate_smart_select(&items5, &lowest_res).checked, vec![false, true, false]);
+    }
+
+    #[test]
+    fn ext_normalization_handles_case_dotfiles_and_no_ext() {
+        assert_eq!(file_ext_normalized("photo.JPG"), "jpg");
+        assert_eq!(file_ext_normalized("photo.jpg"), "jpg");
+        assert_eq!(file_ext_normalized("a.b.Png"), "png");
+        assert_eq!(file_ext_normalized("clip.WeBp"), "webp");
+        assert_eq!(file_ext_normalized("noext"), "");
+        assert_eq!(file_ext_normalized(".hidden"), "");
+        assert_eq!(file_ext_normalized("trailing."), "");
+    }
+
+    #[test]
+    fn extract_extensions_merges_case_skips_refs_and_sorts_desc() {
+        let items = vec![
+            header(),
+            item("/A", "1.JPG", 10, 10, 100, 100),
+            item("/A", "2.jpg", 10, 10, 100, 100),
+            item("/A", "3.png", 10, 10, 100, 100),
+            header(),
+            item("/B", "4.jpg", 10, 10, 100, 100),
+            item("/B", "5.WEBP", 10, 10, 100, 100),
+            item("/B", "6_noext", 10, 10, 100, 100),
+            header(),
+            ref_item("/Ref", "r.gif", 10, 10, 100, 100),
+            item("/A", "7.PNG", 10, 10, 100, 100),
+            item("/A", "8.jpg", 10, 10, 100, 100),
+        ];
+
+        let stats = extract_extensions(&items);
+        assert_eq!(stats.len(), 4);
+        assert_eq!(stats[0], ExtensionStat { ext: "jpg".to_string(), group_count: 3, item_count: 4 });
+        assert_eq!(stats[1], ExtensionStat { ext: "png".to_string(), group_count: 2, item_count: 2 });
+        assert_eq!(stats[2], ExtensionStat { ext: "".to_string(), group_count: 1, item_count: 1 });
+        assert_eq!(stats[3], ExtensionStat { ext: "webp".to_string(), group_count: 1, item_count: 1 });
+    }
+
+    #[test]
+    fn extension_preference_as_primary_keeps_png_picks_jpg_case_insensitive() {
+        let items = vec![
+            header(),
+            item("/A", "small_a.JPG", 100, 10, 1000, 1000),
+            item("/A", "keep_b.png", 50, 5, 500, 500),
+            item("/A", "mid_c.webp", 200, 20, 2000, 2000),
+        ];
+        let rule = SmartSelectRule {
+            folder_modes: HashMap::new(),
+            extension_modes: modes(&[("png", FolderMode::PreferKeep), ("jpg", FolderMode::PreferSelect)]),
+            tiebreakers: vec![Tiebreaker::ExtensionPreference, Tiebreaker::ResolutionHighestKeep],
+            keep_at_least_one: true,
+            keep_folder_no_dedup: false,
+        };
+        // Rank order: png (0) < webp (1, Neutral) < jpg (2)
+        assert_eq!(evaluate_smart_select(&items, &rule).checked, vec![false, true, false, true]);
+    }
+
+    #[test]
+    fn extension_preference_as_secondary_breaks_resolution_ties() {
+        let items = vec![
+            header(),
+            item("/A", "hi_res.jpg", 500, 10, 4000, 4000),
+            item("/A", "same_a.jpg", 500, 10, 2000, 2000),
+            item("/A", "same_b.PNG", 500, 10, 2000, 2000),
+            header(),
+            item("/A", "tie_a.jpg", 500, 10, 2000, 2000),
+            item("/A", "tie_b.png", 500, 10, 2000, 2000),
+        ];
+        let rule = SmartSelectRule {
+            folder_modes: HashMap::new(),
+            extension_modes: modes(&[("png", FolderMode::PreferKeep), ("jpg", FolderMode::PreferSelect)]),
+            tiebreakers: vec![Tiebreaker::ResolutionHighestKeep, Tiebreaker::ExtensionPreference],
+            keep_at_least_one: true,
+            keep_folder_no_dedup: false,
+        };
+        // Group 1: highest res is hi_res.jpg (kept despite jpg PreferSelect).
+        // Group 2: same res -> png kept, jpg checked.
+        assert_eq!(evaluate_smart_select(&items, &rule).checked, vec![false, false, true, true, false, true, false]);
+    }
+
+    #[test]
+    fn extension_preference_handles_no_ext_and_same_ext_fallthrough() {
+        let items = vec![
+            header(),
+            item("/A", "rawfile", 100, 10, 100, 100),
+            item("/A", "photo.jpg", 999, 99, 999, 999),
+            header(),
+            item("/A", "small.png", 100, 10, 100, 100),
+            item("/A", "large.PNG", 500, 10, 100, 100),
+            item("/A", "other.jpg", 999, 10, 100, 100),
+        ];
+        let rule = SmartSelectRule {
+            folder_modes: HashMap::new(),
+            extension_modes: modes(&[("", FolderMode::PreferKeep), ("png", FolderMode::PreferKeep), ("jpg", FolderMode::PreferSelect)]),
+            tiebreakers: vec![Tiebreaker::ExtensionPreference, Tiebreaker::SizeLargestKeep],
+            keep_at_least_one: true,
+            keep_folder_no_dedup: false,
+        };
+        // Group 1: "" (PreferKeep) beats .jpg (PreferSelect)
+        // Group 2: small.png & large.PNG tie on extension -> SizeLargestKeep keeps large.PNG
+        assert_eq!(evaluate_smart_select(&items, &rule).checked, vec![false, false, true, false, true, false, true]);
+    }
+
+    #[test]
+    fn extension_preference_respects_folder_priority_guard_and_reference() {
+        let items = vec![
+            header(),
+            item("/KeepDir", "pick.jpg", 100, 10, 100, 100),
+            item("/KeepDir", "keep.png", 100, 10, 100, 100),
+            item("/PickDir", "keep2.png", 999, 99, 999, 999),
+            header(),
+            item("/PickDir", "a.jpg", 100, 10, 100, 100),
+            item("/PickDir", "b.jpg", 500, 10, 100, 100),
+            header(),
+            ref_item("/Ref", "r.png", 10, 1, 100, 100),
+            item("/KeepDir", "k1.jpg", 100, 10, 100, 100),
+            item("/KeepDir", "k2.png", 100, 10, 100, 100),
+        ];
+        let strict = SmartSelectRule {
+            folder_modes: modes(&[("/KeepDir", FolderMode::PreferKeep), ("/PickDir", FolderMode::PreferSelect)]),
+            extension_modes: modes(&[("png", FolderMode::PreferKeep), ("jpg", FolderMode::PreferSelect)]),
+            tiebreakers: vec![Tiebreaker::ExtensionPreference, Tiebreaker::SizeLargestKeep],
+            keep_at_least_one: true,
+            keep_folder_no_dedup: false,
+        };
+        // Group 1: /KeepDir wins over /PickDir; within /KeepDir, keep.png beats pick.jpg
+        // Group 2: all PreferSelect + keep_at_least_one=true -> keeps b.jpg (larger)
+        // Group 3: ref item satisfies keep-1 guard -> both non-ref items in strict mode checked
+        assert_eq!(evaluate_smart_select(&items, &strict).checked, vec![false, true, false, true, false, true, false, false, false, true, true]);
+
+        let no_dedup = SmartSelectRule {
+            keep_folder_no_dedup: true,
+            ..strict
+        };
+        // Group 1: both /KeepDir items kept, /PickDir checked
+        // Group 2: all PreferSelect + keep_at_least_one=true -> keeps b.jpg
+        // Group 3: PreferKeep items stay unchecked in no_dedup mode
+        assert_eq!(evaluate_smart_select(&items, &no_dedup).checked, vec![false, false, false, true, false, true, false, false, false, false, false]);
+    }
+
+    #[test]
+    fn extension_preference_config_roundtrip_and_options() {
+        assert_eq!(Tiebreaker::ExtensionPreference.config_name(), "extension_preference");
+        assert_eq!(Tiebreaker::from_config_name("extension_preference"), Some(Tiebreaker::ExtensionPreference));
+        assert_eq!(Tiebreaker::from_config_name("legacy_unknown_option"), None);
+        assert!(!Tiebreaker::ExtensionPreference.is_resolution());
+        assert!(Tiebreaker::options_for(true).contains(&Tiebreaker::ExtensionPreference));
+        assert!(Tiebreaker::options_for(false).contains(&Tiebreaker::ExtensionPreference));
     }
 }

@@ -309,7 +309,10 @@ pub(crate) fn translate_items(app: &MainWindow) {
     t.set_smart_select_folders_label_text(flc!("smart_select_folders_label").into());
     t.set_smart_select_reset_text(flc!("smart_select_reset").into());
     t.set_smart_select_single_folder_hint_text(flc!("smart_select_single_folder_hint").into());
+    t.set_smart_select_extensions_label_text(flc!("smart_select_extensions_label").into());
+    t.set_smart_select_single_ext_hint_text(flc!("smart_select_single_ext_hint").into());
     t.set_smart_select_group_unit_text(flc!("smart_select_group_unit").into());
+    t.set_smart_select_item_unit_text(flc!("smart_select_item_unit").into());
     t.set_smart_select_mode_keep_text(flc!("smart_select_mode_keep").into());
     t.set_smart_select_mode_neutral_text(flc!("smart_select_mode_neutral").into());
     t.set_smart_select_mode_select_text(flc!("smart_select_mode_select").into());

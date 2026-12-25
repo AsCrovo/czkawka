@@ -399,6 +399,10 @@ smart_select_folders_label = FOLDERS (TAP TO CYCLE)
 smart_select_reset = Reset
 smart_select_single_folder_hint = All items are in one folder; tiebreaker rules apply directly.
 smart_select_group_unit = grp
+smart_select_item_unit = items
+smart_select_extensions_label = EXTENSIONS (TAP TO CYCLE)
+smart_select_single_ext_hint = Only one file extension found in results.
+smart_select_no_ext = No extension
 smart_select_mode_keep = Keep
 smart_select_mode_neutral = Any
 smart_select_mode_select = Pick
@@ -417,6 +421,7 @@ smart_select_tb_date_new = Keep newest
 smart_select_tb_date_old = Keep oldest
 smart_select_tb_name_short = Keep shortest name
 smart_select_tb_name_long = Keep longest name
+smart_select_tb_ext = Extension preference
 
 # Quick jump to next selected
 jump_selected = Next

@@ -259,7 +259,9 @@ export component SmartSelectionSheet inherits ScrimDialog {
     }
 
     if AppState.smart_select_folders.length > 1 : Rectangle {
-        height: min(AppState.smart_select_folders.length * 48px, max(96px, min(192px, root.height - 390px)));
+        height: AppState.smart_select_show_extensions
+            ? min(AppState.smart_select_folders.length * 48px, max(76px, min(132px, (root.height - 450px) * 0.55)))
+            : min(AppState.smart_select_folders.length * 48px, max(96px, min(192px, root.height - 390px)));
         border-radius: 10px;
         background: CediniaColors.bg_card;
         border-width: 1px;
@@ -404,6 +406,153 @@ export component SmartSelectionSheet inherits ScrimDialog {
             if (root.secondary_expanded) { root.primary_expanded = false; }
         }
         option_selected => { AppState.smart_select_rule_changed(); }
+    }
+
+    if AppState.smart_select_show_extensions : VerticalLayout {
+        spacing: 6px;
+
+        HorizontalLayout {
+            spacing: 8px;
+
+            Text {
+                text: Translations.smart_select_extensions_label_text;
+                color: CediniaColors.text_secondary;
+                font-size: Fonts.caption;
+                font-weight: Fonts.bold;
+                letter-spacing: 0.4px;
+                vertical-alignment: TextVerticalAlignment.center;
+                horizontal-stretch: 1.0;
+            }
+
+            if AppState.smart_select_extensions.length > 1 : TouchButton {
+                label: Translations.smart_select_reset_text;
+                min_h: 28px;
+                bg: CediniaColors.bg_surface;
+                fg: CediniaColors.text_secondary;
+                clicked => { AppState.smart_select_reset_extensions(); }
+            }
+        }
+
+        if AppState.smart_select_extensions.length <= 1 : Rectangle {
+            height: 36px;
+            border-radius: 8px;
+            background: CediniaColors.bg_surface;
+
+            Text {
+                x: 10px;
+                width: parent.width - 20px;
+                height: parent.height;
+                text: Translations.smart_select_single_ext_hint_text;
+                color: CediniaColors.text_secondary;
+                font-size: Fonts.body;
+                vertical-alignment: TextVerticalAlignment.center;
+                horizontal-alignment: TextHorizontalAlignment.center;
+                wrap: TextWrap.word-wrap;
+            }
+        }
+
+        if AppState.smart_select_extensions.length > 1 : Rectangle {
+            height: min(AppState.smart_select_extensions.length * 40px, max(76px, min(120px, (root.height - 450px) * 0.45)));
+            border-radius: 10px;
+            background: CediniaColors.bg_card;
+            border-width: 1px;
+            border-color: CediniaColors.divider;
+            clip: true;
+
+            ListView {
+                for ext_item[idx] in AppState.smart_select_extensions : Rectangle {
+                    height: 40px;
+                    background: ext_item.mode == 0
+                        ? CediniaColors.success.with-alpha(0.10)
+                        : ext_item.mode == 2
+                            ? CediniaColors.danger.with-alpha(0.12)
+                            : transparent;
+
+                    TouchArea {
+                        clicked => { AppState.smart_select_cycle_extension(idx); }
+                    }
+
+                    VerticalLayout {
+                        spacing: 0px;
+
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 8px;
+                            spacing: 8px;
+                            vertical-stretch: 1.0;
+
+                            Text {
+                                text: ext_item.label;
+                                color: CediniaColors.text_primary;
+                                font-size: Fonts.body_lg;
+                                font-weight: Fonts.semibold;
+                                vertical-alignment: TextVerticalAlignment.center;
+                                horizontal-stretch: 1.0;
+                                overflow: TextOverflow.elide;
+                            }
+
+                            VerticalLayout {
+                                alignment: LayoutAlignment.center;
+                                Rectangle {
+                                    height: 22px;
+                                    width: ext_cnt_txt.preferred-width + 12px;
+                                    border-radius: 6px;
+                                    background: CediniaColors.bg_elevated;
+
+                                    ext_cnt_txt := Text {
+                                        text: ext_item.group_count + " " + Translations.smart_select_group_unit_text
+                                            + " / " + ext_item.item_count + " " + Translations.smart_select_item_unit_text;
+                                        color: CediniaColors.text_secondary;
+                                        font-size: Fonts.micro;
+                                        horizontal-alignment: TextHorizontalAlignment.center;
+                                        vertical-alignment: TextVerticalAlignment.center;
+                                    }
+                                }
+                            }
+
+                            VerticalLayout {
+                                alignment: LayoutAlignment.center;
+                                Rectangle {
+                                    height: 26px;
+                                    width: 54px;
+                                    border-radius: 7px;
+                                    background: ext_item.mode == 0
+                                        ? CediniaColors.success.with-alpha(0.25)
+                                        : ext_item.mode == 2
+                                            ? CediniaColors.danger.with-alpha(0.25)
+                                            : CediniaColors.bg_elevated;
+                                    border-width: 1px;
+                                    border-color: ext_item.mode == 0
+                                        ? CediniaColors.success
+                                        : ext_item.mode == 2
+                                            ? CediniaColors.danger
+                                            : CediniaColors.border;
+
+                                    Text {
+                                        text: ext_item.mode == 0
+                                            ? Translations.smart_select_mode_keep_text
+                                            : ext_item.mode == 2
+                                                ? Translations.smart_select_mode_select_text
+                                                : Translations.smart_select_mode_neutral_text;
+                                        color: ext_item.mode == 0
+                                            ? CediniaColors.success
+                                            : ext_item.mode == 2
+                                                ? CediniaColors.danger
+                                                : CediniaColors.text_secondary;
+                                        font-size: Fonts.caption;
+                                        font-weight: Fonts.bold;
+                                        horizontal-alignment: TextHorizontalAlignment.center;
+                                        vertical-alignment: TextVerticalAlignment.center;
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle { height: 1px; background: CediniaColors.divider.with-alpha(0.6); }
+                    }
+                }
+            }
+        }
     }
 
     Divider {}
