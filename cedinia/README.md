@@ -77,7 +77,16 @@
 - **完整规则联动**：作为首选时先按扩展名偏好排序再走次选与路径兜底，作为次选时先按首选排序再按扩展名偏好破平局；与参考目录保护、每组至少保留 1 项安全护栏、保留目录内互不淘汰开关及 4 个分组工具全部兼容，回退规则选择自动持久化。
 - **版本号同步**：应用版本递增至 `12.0.5`（`versionCode` 递增至 `5`）。
 
-## 七、固定发布签名 - 支持覆盖安装升级
+## 七、智能勾选全回退条件核查与回归测试（v1.3.1 / 12.0.6）
+
+针对「保留最短文件名 / 保留最长文件名」方向反馈，对 `smart_select.rs`、`selection.rs`、`smart_selection_sheet.slint` 与中英文 `cedinia.ftl` 进行了全链路核查：
+
+- **核查结论**：代码层面全部 9 个回退条件（分辨率最高/最低、文件最大/最小、日期最新/最旧、文件名最短/最长、按扩展名偏好）在 `has_resolution=true`（相似图片）与 `has_resolution=false`（重复文件/相似视频/重复音乐）两种场景下的排序方向、下拉索引映射、文案键与 `checked` 保留/勾选语义均一一对应，未发现反转或索引错位。
+- **抽取纯函数并补充回归测试**：将下拉索引映射抽离为 `Tiebreaker::resolve_indices` 与 `Tiebreaker::indices_from_config` 供 `selection.rs` 复用，并新增回归测试覆盖 `NameShortestKeep` / `NameLongestKeep`（含 `a.jpg` vs `very_long_name.jpg` 与中文文件名）、全部 9 个 `Tiebreaker` 变体的正反向输入以及双场景索引往返映射。
+- **排查提示**：文件名长度按去扩展名字符数（stem）比较（例如 `photo.jpg` 与 `photo.jpeg` 去扩展名同为 5 字符，会继续走次选规则或完整路径字典序，`photo.jpeg` 排在 `photo.jpg` 之前）；同时界面中**被勾选（高亮）表示待删除/待移动，未勾选表示保留**。
+- **版本号同步**：应用版本递增至 `12.0.6`（`versionCode` 递增至 `6`）。
+
+## 八、固定发布签名 - 支持覆盖安装升级
 
 CI 使用**固定签名配置**构建 Release APK（keystore 由仓库 Secrets 注入，且 dev / rdebug / release 各签名 profile **共用同一密钥**），因此后续版本**可直接覆盖安装升级**，无需卸载、不会丢失应用数据。
 

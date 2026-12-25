@@ -124,6 +124,30 @@ impl Tiebreaker {
             Tiebreaker::SizeLargestKeep
         }
     }
+
+    pub fn resolve_indices(has_resolution: bool, primary_idx: i32, secondary_idx: i32) -> (Self, Option<Self>) {
+        let opts = Self::options_for(has_resolution);
+        let p_idx = primary_idx.max(0) as usize;
+        let primary = opts.get(p_idx).copied().unwrap_or_else(|| Self::default_primary(has_resolution));
+        let s_idx = secondary_idx.max(0) as usize;
+        let secondary = if s_idx > 0 { opts.get(s_idx - 1).copied() } else { None };
+        (primary, secondary)
+    }
+
+    pub fn indices_from_config(has_resolution: bool, primary_cfg: &str, secondary_cfg: &str) -> (i32, i32) {
+        let opts = Self::options_for(has_resolution);
+        let primary_idx = Self::from_config_name(primary_cfg)
+            .and_then(|tb| opts.iter().position(|&o| o == tb))
+            .unwrap_or(0) as i32;
+        let secondary_idx = if secondary_cfg == "none" {
+            0
+        } else {
+            Self::from_config_name(secondary_cfg)
+                .and_then(|tb| opts.iter().position(|&o| o == tb))
+                .map_or(0, |idx| (idx + 1) as i32)
+        };
+        (primary_idx, secondary_idx)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -923,5 +947,183 @@ mod tests {
         assert!(!Tiebreaker::ExtensionPreference.is_resolution());
         assert!(Tiebreaker::options_for(true).contains(&Tiebreaker::ExtensionPreference));
         assert!(Tiebreaker::options_for(false).contains(&Tiebreaker::ExtensionPreference));
+    }
+
+    #[test]
+    fn name_shortest_keeps_shorter_checks_longer_and_longest_reverses() {
+        let cases = [
+            ("a.jpg", "very_long_name.jpg"),
+            ("very_long_name.jpg", "a.jpg"),
+            ("图.png", "这是一张很长的文件名.png"),
+        ];
+        for (first, second) in cases {
+            let items = vec![
+                header(),
+                item("/same", first, 500, 100, 1000, 1000),
+                item("/same", second, 500, 100, 1000, 1000),
+            ];
+            let first_is_shorter = file_stem_len(first) < file_stem_len(second);
+
+            let shortest_rule = SmartSelectRule {
+                folder_modes: HashMap::new(),
+                extension_modes: HashMap::new(),
+                tiebreakers: vec![Tiebreaker::NameShortestKeep],
+                keep_at_least_one: true,
+                keep_folder_no_dedup: false,
+            };
+            // Keep shorter (checked=false), select longer (checked=true)
+            let expected_shortest = vec![false, !first_is_shorter, first_is_shorter];
+            assert_eq!(
+                evaluate_smart_select(&items, &shortest_rule).checked,
+                expected_shortest,
+                "NameShortestKeep failed for ({first}, {second})"
+            );
+
+            let longest_rule = SmartSelectRule {
+                tiebreakers: vec![Tiebreaker::NameLongestKeep],
+                ..shortest_rule
+            };
+            // Keep longer (checked=false), select shorter (checked=true)
+            let expected_longest = vec![false, first_is_shorter, !first_is_shorter];
+            assert_eq!(
+                evaluate_smart_select(&items, &longest_rule).checked,
+                expected_longest,
+                "NameLongestKeep failed for ({first}, {second})"
+            );
+        }
+    }
+
+    #[test]
+    fn all_tiebreakers_keep_expected_item_and_check_other_in_both_orders() {
+        let ext_modes = modes(&[("png", FolderMode::PreferKeep), ("jpg", FolderMode::PreferSelect)]);
+        let scenarios: Vec<(Tiebreaker, SmartItem, SmartItem)> = vec![
+            (
+                Tiebreaker::ResolutionHighestKeep,
+                item("/same", "m.jpg", 500, 100, 4000, 3000),
+                item("/same", "n.jpg", 500, 100, 1000, 1000),
+            ),
+            (
+                Tiebreaker::ResolutionLowestKeep,
+                item("/same", "m.jpg", 500, 100, 800, 600),
+                item("/same", "n.jpg", 500, 100, 4000, 3000),
+            ),
+            (
+                Tiebreaker::SizeLargestKeep,
+                item("/same", "m.jpg", 9999, 100, 1000, 1000),
+                item("/same", "n.jpg", 100, 100, 1000, 1000),
+            ),
+            (
+                Tiebreaker::SizeSmallestKeep,
+                item("/same", "m.jpg", 100, 100, 1000, 1000),
+                item("/same", "n.jpg", 9999, 100, 1000, 1000),
+            ),
+            (
+                Tiebreaker::DateNewestKeep,
+                item("/same", "m.jpg", 500, 2000, 1000, 1000),
+                item("/same", "n.jpg", 500, 100, 1000, 1000),
+            ),
+            (
+                Tiebreaker::DateOldestKeep,
+                item("/same", "m.jpg", 500, 100, 1000, 1000),
+                item("/same", "n.jpg", 500, 2000, 1000, 1000),
+            ),
+            (
+                Tiebreaker::NameShortestKeep,
+                item("/same", "a.jpg", 500, 100, 1000, 1000),
+                item("/same", "very_long_name.jpg", 500, 100, 1000, 1000),
+            ),
+            (
+                Tiebreaker::NameLongestKeep,
+                item("/same", "very_long_name.jpg", 500, 100, 1000, 1000),
+                item("/same", "a.jpg", 500, 100, 1000, 1000),
+            ),
+            (
+                Tiebreaker::ExtensionPreference,
+                item("/same", "keep.png", 500, 100, 1000, 1000),
+                item("/same", "pick.jpg", 500, 100, 1000, 1000),
+            ),
+        ];
+
+        for (tb, expected_keep, expected_check) in scenarios {
+            let rule = SmartSelectRule {
+                folder_modes: HashMap::new(),
+                extension_modes: ext_modes.clone(),
+                tiebreakers: vec![tb],
+                keep_at_least_one: true,
+                keep_folder_no_dedup: false,
+            };
+            let forward = vec![header(), expected_keep.clone(), expected_check.clone()];
+            assert_eq!(evaluate_smart_select(&forward, &rule).checked, vec![false, false, true], "forward failed for {tb:?}");
+
+            let reversed = vec![header(), expected_check, expected_keep];
+            assert_eq!(evaluate_smart_select(&reversed, &rule).checked, vec![false, true, false], "reversed failed for {tb:?}");
+        }
+    }
+
+    #[test]
+    fn tiebreaker_index_mapping_roundtrips_for_both_resolution_modes() {
+        for has_resolution in [true, false] {
+            let opts = Tiebreaker::options_for(has_resolution);
+            let expected_len = if has_resolution { 9 } else { 7 };
+            assert_eq!(opts.len(), expected_len);
+
+            // Secondary index 0 always means None.
+            let (p0, s0) = Tiebreaker::resolve_indices(has_resolution, 0, 0);
+            assert_eq!(p0, opts[0]);
+            assert_eq!(s0, None);
+
+            // Every valid primary (0-based) and secondary (1-based) maps 1:1.
+            for (idx, &tb) in opts.iter().enumerate() {
+                let (p_idx, s_idx) = Tiebreaker::indices_from_config(has_resolution, tb.config_name(), tb.config_name());
+                assert_eq!(p_idx, idx as i32, "primary idx mismatch for {tb:?} (has_res={has_resolution})");
+                assert_eq!(s_idx, (idx + 1) as i32, "secondary idx mismatch for {tb:?} (has_res={has_resolution})");
+
+                let (resolved_p, resolved_s) = Tiebreaker::resolve_indices(has_resolution, p_idx, s_idx);
+                assert_eq!(resolved_p, tb, "resolved primary mismatch for {tb:?} (has_res={has_resolution})");
+                assert_eq!(resolved_s, Some(tb), "resolved secondary mismatch for {tb:?} (has_res={has_resolution})");
+                assert_eq!(Tiebreaker::from_config_name(tb.config_name()), Some(tb));
+            }
+
+            // Explicit None config and out-of-range / negative indices.
+            assert_eq!(Tiebreaker::indices_from_config(has_resolution, "unknown", "none"), (0, 0));
+            assert_eq!(Tiebreaker::resolve_indices(has_resolution, -1, -5), (Tiebreaker::default_primary(has_resolution), None));
+            assert_eq!(Tiebreaker::resolve_indices(has_resolution, 99, 99), (Tiebreaker::default_primary(has_resolution), None));
+        }
+
+        // Switching from resolution primary/secondary to non-resolution tool must not shift non-resolution options.
+        assert_eq!(Tiebreaker::indices_from_config(false, "resolution_highest", "name_shortest"), (0, 5));
+        assert_eq!(Tiebreaker::resolve_indices(false, 0, 5), (Tiebreaker::SizeLargestKeep, Some(Tiebreaker::NameShortestKeep)));
+        assert_eq!(Tiebreaker::indices_from_config(false, "resolution_lowest", "name_longest"), (0, 6));
+        assert_eq!(Tiebreaker::resolve_indices(false, 0, 6), (Tiebreaker::SizeLargestKeep, Some(Tiebreaker::NameLongestKeep)));
+        assert_eq!(Tiebreaker::indices_from_config(true, "name_shortest", "name_longest"), (6, 8));
+        assert_eq!(Tiebreaker::resolve_indices(true, 6, 8), (Tiebreaker::NameShortestKeep, Some(Tiebreaker::NameLongestKeep)));
+        assert_eq!(Tiebreaker::indices_from_config(false, "extension_preference", "resolution_highest"), (6, 0));
+        assert_eq!(Tiebreaker::resolve_indices(false, 6, 0), (Tiebreaker::ExtensionPreference, None));
+    }
+
+    #[test]
+    fn equal_stem_lengths_fall_through_to_secondary_and_path() {
+        let items = vec![
+            header(),
+            item("/same", "photo.jpg", 500, 100, 1000, 1000),
+            item("/same", "photo.jpeg", 500, 100, 1000, 1000),
+        ];
+        // Both stems are "photo" (len 5), so NameShortestKeep ties and falls through to ExtensionPreference.
+        let with_ext = SmartSelectRule {
+            folder_modes: HashMap::new(),
+            extension_modes: modes(&[("jpg", FolderMode::PreferKeep), ("jpeg", FolderMode::PreferSelect)]),
+            tiebreakers: vec![Tiebreaker::NameShortestKeep, Tiebreaker::ExtensionPreference],
+            keep_at_least_one: true,
+            keep_folder_no_dedup: false,
+        };
+        assert_eq!(evaluate_smart_select(&items, &with_ext).checked, vec![false, false, true]);
+
+        // Without secondary tiebreaker, path order decides ("/same/photo.jpeg" < "/same/photo.jpg").
+        let path_fallback = SmartSelectRule {
+            extension_modes: HashMap::new(),
+            tiebreakers: vec![Tiebreaker::NameShortestKeep],
+            ..with_ext
+        };
+        assert_eq!(evaluate_smart_select(&items, &path_fallback).checked, vec![false, true, false]);
     }
 }

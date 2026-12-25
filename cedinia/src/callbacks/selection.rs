@@ -300,16 +300,7 @@ fn extension_display_label(ext: &str) -> String {
 
 fn selected_tiebreakers(win: &MainWindow, has_resolution: bool) -> (Tiebreaker, Option<Tiebreaker>) {
     let state = win.global::<AppState>();
-    let opts = Tiebreaker::options_for(has_resolution);
-    let primary_idx = state.get_smart_select_primary_idx().max(0) as usize;
-    let primary = opts.get(primary_idx).copied().unwrap_or_else(|| Tiebreaker::default_primary(has_resolution));
-    let secondary_idx = state.get_smart_select_secondary_idx().max(0) as usize;
-    let secondary = if secondary_idx > 0 {
-        opts.get(secondary_idx - 1).copied()
-    } else {
-        None
-    };
-    (primary, secondary)
+    Tiebreaker::resolve_indices(has_resolution, state.get_smart_select_primary_idx(), state.get_smart_select_secondary_idx())
 }
 
 fn sync_extension_panel_visibility(win: &MainWindow, has_resolution: bool) {
@@ -414,19 +405,11 @@ fn wire_smart_select(window: &MainWindow) {
             secondary_labels.extend(primary_labels.iter().cloned());
 
             let state = win.global::<AppState>();
-            let saved_primary = Tiebreaker::from_config_name(state.get_smart_select_primary_value().as_str());
-            let primary_idx = saved_primary
-                .and_then(|tb| opts.iter().position(|&o| o == tb))
-                .unwrap_or(0) as i32;
-
-            let saved_secondary_str = state.get_smart_select_secondary_value();
-            let secondary_idx = if saved_secondary_str.as_str() == "none" {
-                0
-            } else {
-                Tiebreaker::from_config_name(saved_secondary_str.as_str())
-                    .and_then(|tb| opts.iter().position(|&o| o == tb))
-                    .map_or(0, |idx| (idx + 1) as i32)
-            };
+            let (primary_idx, secondary_idx) = Tiebreaker::indices_from_config(
+                has_resolution,
+                state.get_smart_select_primary_value().as_str(),
+                state.get_smart_select_secondary_value().as_str(),
+            );
 
             state.set_smart_select_has_resolution(has_resolution);
             state.set_smart_select_folders(ModelRc::new(VecModel::from(folders)));
