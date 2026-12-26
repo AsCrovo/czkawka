@@ -29,7 +29,9 @@ pub(crate) fn localizer_cedinia() -> Box<dyn Localizer> {
 const EXCLUDED_AUTO_CJK_CODES: &[&str] = &["ko", "ja", "zh-TW"];
 
 fn resolve_os_language_idx(tag: &str) -> i32 {
-    let idx = czkawka_core::localizer_core::find_language_idx(tag);
+    // Normalize POSIX underscore tags (e.g. zh_CN) to BCP 47 hyphens before matching.
+    let normalized = tag.replace('_', "-");
+    let idx = czkawka_core::localizer_core::find_language_idx(&normalized);
     let code = czkawka_core::localizer_core::LANGUAGE_LIST.get(idx).map_or("en", |l| l.short_name);
     if EXCLUDED_AUTO_CJK_CODES.contains(&code) {
         log::debug!("resolve_os_language_idx: locale '{code}' excluded from auto-detection, falling back to English");
@@ -93,6 +95,7 @@ mod tests {
             .expect("zh-CN must be in LANGUAGE_LIST");
         assert_eq!(resolve_os_language_idx("zh-CN"), zh_idx as i32);
         assert_eq!(resolve_os_language_idx("zh_CN"), zh_idx as i32);
+        assert_eq!(resolve_os_language_idx("zh-Hans-CN"), zh_idx as i32);
         assert_eq!(resolve_os_language_idx("en-US"), 0);
         // Other CJK locales without embedded full fonts stay manual.
         assert_eq!(resolve_os_language_idx("ja-JP"), 0);
