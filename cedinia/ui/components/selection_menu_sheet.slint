@@ -12,7 +12,6 @@ component CompactMenuBtn inherits Rectangle {
     callback clicked;
 
     horizontal-stretch: 1.0;
-    min-height: 44px;
     height: max(44px, lbl.preferred-height + 16px);
     border-radius: 8px;
     background: ta.pressed ? root.bg.brighter(0.15) : root.bg;

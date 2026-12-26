@@ -38,7 +38,6 @@ export component SegmentRow {
             spacing: 4px;
             for opt[i] in root.options : Rectangle {
                 horizontal-stretch: 1.0;
-                min-height: 36px;
                 height: max(36px, opt_txt.preferred-height + 10px);
                 border-radius: 6px;
                 background: root.selected == i ? CediniaColors.accent_muted : CediniaColors.bg_elevated;
