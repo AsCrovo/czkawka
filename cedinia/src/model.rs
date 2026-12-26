@@ -36,6 +36,36 @@ pub fn count_checked(model: &ModelRc<FileEntry>) -> i32 {
     model.iter().filter(|e: &FileEntry| e.checked).count() as i32
 }
 
+/// Sum the byte sizes of all checked non-header, non-reference rows in `model`.
+pub fn sum_checked_bytes(model: &ModelRc<FileEntry>) -> u64 {
+    use crate::common::{INT_IDX_SIZE_HI, INT_IDX_SIZE_LO};
+    model
+        .iter()
+        .filter(|e: &FileEntry| e.checked && !e.is_header && !e.is_reference)
+        .map(|e: FileEntry| {
+            let hi = e.val_int.row_data(INT_IDX_SIZE_HI).unwrap_or(0) as u64;
+            let lo = e.val_int.row_data(INT_IDX_SIZE_LO).unwrap_or(0) as u64;
+            (hi << 32) | (lo & 0xFFFF_FFFF)
+        })
+        .sum()
+}
+
+pub fn update_selected_summary(win: &MainWindow, model: &ModelRc<FileEntry>) {
+    let count = count_checked(model);
+    let state = win.global::<AppState>();
+    state.set_selected_count(count);
+    if count > 0 {
+        let bytes = sum_checked_bytes(model);
+        if bytes > 0 {
+            state.set_selected_size_text(SharedString::from(humansize::format_size(bytes, humansize::BINARY)));
+        } else {
+            state.set_selected_size_text(SharedString::default());
+        }
+    } else {
+        state.set_selected_size_text(SharedString::default());
+    }
+}
+
 pub(crate) fn build_gallery_groups(items: &[FileItem], placeholder: &slint::Image) -> Vec<SimilarGroupCard> {
     use slint::{ModelRc, SharedString, VecModel};
 
@@ -93,12 +123,17 @@ pub(crate) fn rebuild_similar_images_after_move(win: &MainWindow, moved: &std::c
 /// Drop every image whose full path is in `removed` from the gallery groups and
 /// the flat list model, and discard groups that can no longer be compared.
 fn rebuild_similar_images_pruning(win: &MainWindow, removed: &std::collections::HashSet<String>) {
+    // Cancel in-flight thumbnail workers before group/item indices shift.
+    crate::app::invalidate_thumbnails();
+
     let groups: Vec<SimilarGroupCard> = win.get_similar_images_groups().iter().collect();
     let (new_groups, new_flat) = prune_gallery_groups(&groups, removed);
 
     win.set_similar_images_model(ModelRc::new(VecModel::from(new_flat)));
     win.set_similar_images_groups(ModelRc::new(VecModel::from(new_groups)));
-    win.global::<AppState>().set_selected_count(0);
+    let state = win.global::<AppState>();
+    state.set_selected_count(0);
+    state.set_selected_size_text(SharedString::default());
     crate::jump_selected::reset_jump_state(win);
 }
 
@@ -371,6 +406,25 @@ mod tests {
         assert_eq!(out_flat[1].val_int.iter().collect::<Vec<_>>(), vec![0, 50, 0, 2048, 4000, 3000, 0]);
         assert!(!out_flat[2].is_reference);
         assert_eq!(out_flat[2].val_int.iter().collect::<Vec<_>>(), vec![0, 80, 0, 1024, 1920, 1080, 3]);
+    }
+
+    #[test]
+    fn sum_checked_bytes_skips_headers_and_references() {
+        let mk = |checked: bool, is_header: bool, is_reference: bool, size: u64| FileEntry {
+            checked,
+            is_header,
+            is_reference,
+            val_str: ModelRc::new(VecModel::from(vec![SharedString::from("f")])),
+            val_int: ModelRc::new(VecModel::from(vec![0, 0, (size >> 32) as i32, (size & 0xFFFF_FFFF) as i32])),
+        };
+        let model = make_model(vec![
+            mk(true, true, false, 999),
+            mk(true, false, true, 500),
+            mk(true, false, false, 1024),
+            mk(false, false, false, 2048),
+            mk(true, false, false, (1u64 << 32) + 256),
+        ]);
+        assert_eq!(sum_checked_bytes(&model), (1u64 << 32) + 1280);
     }
 
     #[test]

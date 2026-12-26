@@ -5,13 +5,44 @@ import { Translations } from "../globals/translations.slint";
 import { ScrimDialog } from "scrim_dialog.slint";
 import { TouchButton } from "buttons/touch_button.slint";
 
+component CompactMenuBtn inherits Rectangle {
+    in property <string> label;
+    in property <color>  bg: CediniaColors.bg_surface;
+    in property <color>  fg: CediniaColors.accent_light;
+    callback clicked;
+
+    horizontal-stretch: 1.0;
+    min-height: 44px;
+    height: max(44px, lbl.preferred-height + 16px);
+    border-radius: 8px;
+    background: ta.pressed ? root.bg.brighter(0.15) : root.bg;
+    animate background { duration: 100ms; }
+
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+
+    lbl := Text {
+        x: 6px;
+        width: parent.width - 12px;
+        text: root.label;
+        color: root.fg;
+        font-size: Fonts.body;
+        font-weight: Fonts.semibold;
+        horizontal-alignment: TextHorizontalAlignment.center;
+        vertical-alignment: TextVerticalAlignment.center;
+        wrap: word-wrap;
+    }
+}
+
 export component SelectionMenuSheet inherits ScrimDialog {
     in-out property <bool> is_grouped: true;
     in-out property <bool> has_size_select: true;
     in-out property <bool> has_resolution_select: true;
     callback closed;
 
-    card_max_width: 300px;
+    card_max_width: 340px;
+    side_margin: 24px;
     card_radius: 14px;
     card_padding: 12px;
     card_spacing: 6px;
@@ -27,112 +58,94 @@ export component SelectionMenuSheet inherits ScrimDialog {
         horizontal-alignment: TextHorizontalAlignment.center;
     }
 
-    if root.is_grouped : TouchButton {
-        label: Translations.smart_select_entry_text;
-        min_h: 44px;
-        bg: CediniaColors.accent;
-        fg: CediniaColors.fg_on_accent;
-        horizontal-stretch: 1.0;
-        clicked => { root.closed(); AppState.open_smart_select(); }
-    }
+    Flickable {
+        height: min(menu_vl.preferred-height, max(180px, root.height - 130px));
+        content-height: menu_vl.preferred-height;
 
-    TouchButton {
-        label: Translations.select_all_text;
-        min_h: 44px;
-        bg: CediniaColors.bg_surface;
-        fg: CediniaColors.text_primary;
-        horizontal-stretch: 1.0;
-        clicked => { AppState.select_all(); root.closed(); }
-    }
+        menu_vl := VerticalLayout {
+            width: parent.width;
+            spacing: 6px;
 
-    if root.is_grouped : TouchButton {
-        label: Translations.select_except_one_text;
-        min_h: 44px;
-        bg: CediniaColors.bg_surface;
-        fg: CediniaColors.accent_light;
-        horizontal-stretch: 1.0;
-        clicked => { AppState.select_all_except_one(); root.closed(); }
-    }
+            if root.is_grouped : TouchButton {
+                label: Translations.smart_select_entry_text;
+                min_h: 44px;
+                bg: CediniaColors.accent;
+                fg: CediniaColors.fg_on_accent;
+                horizontal-stretch: 1.0;
+                clicked => { root.closed(); AppState.open_smart_select(); }
+            }
 
-    if root.has_size_select : TouchButton {
-        label: Translations.select_except_largest_text;
-        min_h: 44px;
-        bg: CediniaColors.bg_surface;
-        fg: CediniaColors.accent_light;
-        horizontal-stretch: 1.0;
-        clicked => { AppState.select_all_except_largest(); root.closed(); }
-    }
+            HorizontalLayout {
+                spacing: 6px;
+                CompactMenuBtn {
+                    label: Translations.select_all_text;
+                    fg: CediniaColors.text_primary;
+                    clicked => { AppState.select_all(); root.closed(); }
+                }
+                CompactMenuBtn {
+                    label: Translations.invert_selection_text;
+                    fg: CediniaColors.text_secondary;
+                    clicked => { AppState.invert_selection(); root.closed(); }
+                }
+            }
 
-    if root.has_size_select : TouchButton {
-        label: Translations.select_except_smallest_text;
-        min_h: 44px;
-        bg: CediniaColors.bg_surface;
-        fg: CediniaColors.accent_light;
-        horizontal-stretch: 1.0;
-        clicked => { AppState.select_all_except_smallest(); root.closed(); }
-    }
+            if root.is_grouped : TouchButton {
+                label: Translations.select_except_one_text;
+                min_h: 44px;
+                bg: CediniaColors.bg_surface;
+                fg: CediniaColors.accent_light;
+                horizontal-stretch: 1.0;
+                clicked => { AppState.select_all_except_one(); root.closed(); }
+            }
 
-    if root.has_size_select : TouchButton {
-        label: Translations.select_largest_text;
-        min_h: 44px;
-        bg: CediniaColors.bg_surface;
-        fg: CediniaColors.accent_light;
-        horizontal-stretch: 1.0;
-        clicked => { AppState.select_largest_per_group(); root.closed(); }
-    }
+            if root.has_size_select : HorizontalLayout {
+                spacing: 6px;
+                CompactMenuBtn {
+                    label: Translations.select_except_largest_text;
+                    clicked => { AppState.select_all_except_largest(); root.closed(); }
+                }
+                CompactMenuBtn {
+                    label: Translations.select_except_smallest_text;
+                    clicked => { AppState.select_all_except_smallest(); root.closed(); }
+                }
+            }
 
-    if root.has_size_select : TouchButton {
-        label: Translations.select_smallest_text;
-        min_h: 44px;
-        bg: CediniaColors.bg_surface;
-        fg: CediniaColors.accent_light;
-        horizontal-stretch: 1.0;
-        clicked => { AppState.select_smallest_per_group(); root.closed(); }
-    }
+            if root.has_size_select : HorizontalLayout {
+                spacing: 6px;
+                CompactMenuBtn {
+                    label: Translations.select_largest_text;
+                    clicked => { AppState.select_largest_per_group(); root.closed(); }
+                }
+                CompactMenuBtn {
+                    label: Translations.select_smallest_text;
+                    clicked => { AppState.select_smallest_per_group(); root.closed(); }
+                }
+            }
 
-    if root.has_resolution_select : TouchButton {
-        label: Translations.select_except_highest_res_text;
-        min_h: 44px;
-        bg: CediniaColors.bg_surface;
-        fg: CediniaColors.accent_light;
-        horizontal-stretch: 1.0;
-        clicked => { AppState.select_all_except_highest_resolution(); root.closed(); }
-    }
+            if root.has_resolution_select : HorizontalLayout {
+                spacing: 6px;
+                CompactMenuBtn {
+                    label: Translations.select_except_highest_res_text;
+                    clicked => { AppState.select_all_except_highest_resolution(); root.closed(); }
+                }
+                CompactMenuBtn {
+                    label: Translations.select_except_lowest_res_text;
+                    clicked => { AppState.select_all_except_lowest_resolution(); root.closed(); }
+                }
+            }
 
-    if root.has_resolution_select : TouchButton {
-        label: Translations.select_except_lowest_res_text;
-        min_h: 44px;
-        bg: CediniaColors.bg_surface;
-        fg: CediniaColors.accent_light;
-        horizontal-stretch: 1.0;
-        clicked => { AppState.select_all_except_lowest_resolution(); root.closed(); }
-    }
-
-    if root.has_resolution_select : TouchButton {
-        label: Translations.select_highest_res_text;
-        min_h: 44px;
-        bg: CediniaColors.bg_surface;
-        fg: CediniaColors.accent_light;
-        horizontal-stretch: 1.0;
-        clicked => { AppState.select_highest_resolution_per_group(); root.closed(); }
-    }
-
-    if root.has_resolution_select : TouchButton {
-        label: Translations.select_lowest_res_text;
-        min_h: 44px;
-        bg: CediniaColors.bg_surface;
-        fg: CediniaColors.accent_light;
-        horizontal-stretch: 1.0;
-        clicked => { AppState.select_lowest_resolution_per_group(); root.closed(); }
-    }
-
-    TouchButton {
-        label: Translations.invert_selection_text;
-        min_h: 44px;
-        bg: CediniaColors.bg_surface;
-        fg: CediniaColors.text_secondary;
-        horizontal-stretch: 1.0;
-        clicked => { AppState.invert_selection(); root.closed(); }
+            if root.has_resolution_select : HorizontalLayout {
+                spacing: 6px;
+                CompactMenuBtn {
+                    label: Translations.select_highest_res_text;
+                    clicked => { AppState.select_highest_resolution_per_group(); root.closed(); }
+                }
+                CompactMenuBtn {
+                    label: Translations.select_lowest_res_text;
+                    clicked => { AppState.select_lowest_resolution_per_group(); root.closed(); }
+                }
+            }
+        }
     }
 
     TouchButton {

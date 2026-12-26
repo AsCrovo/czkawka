@@ -5,7 +5,14 @@ import { ScanState } from "../globals/common.slint";
 
 export component TopAppBar {
     in property <string> title: "Cedinia";
+    property <bool> pulse_on: true;
     height: 56px;
+
+    Timer {
+        interval: 650ms;
+        running: AppState.scan_state == ScanState.Scanning;
+        triggered => { root.pulse_on = !root.pulse_on; }
+    }
 
     Rectangle {
         background: CediniaColors.bg_elevated;
@@ -37,22 +44,24 @@ export component TopAppBar {
                 horizontal-stretch: 1.0;
                 spacing: 2px;
                 HorizontalLayout {
+                    spacing: 8px;
+                    alignment: LayoutAlignment.start;
                     Text {
                         text: root.title;
                         color: CediniaColors.accent_light;
                         font-size: Fonts.title_lg;
                         font-weight: Fonts.bold;
+                        overflow: elide;
                     }
-                    if AppState.scan_state == ScanState.Scanning : Rectangle {
-                        width: 10px;
-                        height: 10px;
-                        border-radius: 5px;
-                        background: CediniaColors.accent;
-                        vertical-stretch: 0.0;
-                        animate opacity {
-                            duration: 800ms;
-                            iteration-count: -1;
-                            easing: ease-in-out;
+                    if AppState.scan_state == ScanState.Scanning : VerticalLayout {
+                        alignment: LayoutAlignment.center;
+                        Rectangle {
+                            width: 10px;
+                            height: 10px;
+                            border-radius: 5px;
+                            background: CediniaColors.accent;
+                            opacity: root.pulse_on ? 1.0 : 0.28;
+                            animate opacity { duration: 550ms; easing: ease-in-out; }
                         }
                     }
                 }

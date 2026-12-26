@@ -13,6 +13,16 @@ tool_same_music = 重复音乐
 tool_bad_names = 不规范的名称
 tool_exif_remover = EXIF 数据
 tool_similar_videos = 相似视频 (音频)
+tool_disk_usage = 磁盘占用
+home_disk_usage_description = 查看哪些文件夹和文件占用空间最多
+disk_usage_all = 全部
+disk_usage_others = 其他项 ({ $count })
+disk_usage_summary = { $files } 个文件，共 { $size }
+disk_usage_confirm_delete = 确定删除“{ $name }”吗？文件夹及其全部内容将被删除。
+disk_usage_deleted = 已删除“{ $name }”
+disk_usage_delete_failed = 无法删除“{ $name }”：{ $error }
+settings_disk_usage_header = 磁盘占用
+settings_disk_usage_accurate_categories = 按内容检测文件类型
 tool_directories = 目录
 tool_settings = 设置
 # Home screen tool card descriptions
@@ -33,8 +43,8 @@ scanning = 正在扫描...
 stopping = 正在停止...
 no_results = 没有结果
 press_start = 点击“开始”进行扫描
-select_label = 选择.
-deselect_label = 取消选择.
+select_label = 选择
+deselect_label = 取消选择
 list_label = 列表
 gallery_label = 图库
 # Selection popup
@@ -59,6 +69,7 @@ deselect_except_one = 取消选择除一个外的所有
 cancel = 取消
 delete = 删除
 rename = 重命名
+clean_exif = 清理 EXIF
 # Delete errors popup
 delete_errors_title = 部分文件删除失败：
 ok = 确定
@@ -334,6 +345,9 @@ move_emptied_groups_warning = 警告：剩余不足 2 张图片的分组将从�
 move_cloud_risk_warning = 已关闭 MediaStore：将通过普通文件接口移动文件。云同步（如小米相册）可能重新下载原图并产生重复文件。
 move_in_progress = 正在移动文件...
 move_errors_title = 部分文件移动失败：
+move_current_target_hint = 当前目标目录（点击下方“移动到此”确认）
+move_skipped_summary = 跳过 { $count } 个（已在目标目录）
+move_fallback_summary = { $count } 个走了普通移动
 move_error_no_target = 请先选择目标文件夹。
 move_error_no_selection = 未选中任何项目。
 move_error_no_parent = 请先选择目标文件夹。
@@ -386,3 +400,4 @@ smart_select_tb_ext = 按扩展名偏好
 
 # 快速跳转到下一个已选中
 jump_selected = 下一个
+jump_prev = 上一个

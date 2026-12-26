@@ -38,7 +38,8 @@ export component SegmentRow {
             spacing: 4px;
             for opt[i] in root.options : Rectangle {
                 horizontal-stretch: 1.0;
-                height: 30px;
+                min-height: 36px;
+                height: max(36px, opt_txt.preferred-height + 10px);
                 border-radius: 6px;
                 background: root.selected == i ? CediniaColors.accent_muted : CediniaColors.bg_elevated;
                 border-width: 1px;
@@ -52,13 +53,16 @@ export component SegmentRow {
                     }
                 }
 
-                Text {
+                opt_txt := Text {
+                    x: 4px;
+                    width: parent.width - 8px;
                     text: opt;
                     color: root.selected == i ? CediniaColors.accent_light : CediniaColors.text_secondary;
                     font-size: Fonts.caption;
                     font-weight: root.selected == i ? Fonts.bold : Fonts.regular;
                     horizontal-alignment: TextHorizontalAlignment.center;
                     vertical-alignment: TextVerticalAlignment.center;
+                    wrap: word-wrap;
                     overflow: elide;
                 }
             }

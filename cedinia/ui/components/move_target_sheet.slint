@@ -38,7 +38,9 @@ export component MoveTargetSheet inherits ScrimDialog {
     }
 
     Text {
-        text: Translations.move_selected_count_text + " " + AppState.move_selected_count;
+        text: AppState.selected_size_text != ""
+            ? (Translations.move_selected_count_text + " " + AppState.move_selected_count + "  (" + AppState.selected_size_text + ")")
+            : (Translations.move_selected_count_text + " " + AppState.move_selected_count);
         color: CediniaColors.text_secondary;
         font-size: Fonts.body_lg;
         horizontal-alignment: TextHorizontalAlignment.center;
@@ -67,11 +69,11 @@ export component MoveTargetSheet inherits ScrimDialog {
         border-radius: 10px;
         background: CediniaColors.bg_surface;
         border-width: 1px;
-        border-color: CediniaColors.divider;
+        border-color: CediniaColors.accent.with-alpha(0.6);
 
         target_vl := VerticalLayout {
             padding: 10px;
-            spacing: 8px;
+            spacing: 4px;
 
             Text {
                 text: AppState.move_last_target;
@@ -81,13 +83,10 @@ export component MoveTargetSheet inherits ScrimDialog {
                 overflow: TextOverflow.elide;
             }
 
-            TouchButton {
-                label: Translations.move_use_last_text;
-                min_h: 42px;
-                bg: CediniaColors.accent;
-                fg: CediniaColors.fg_on_accent;
-                horizontal-stretch: 1.0;
-                clicked => { AppState.confirm_move(); }
+            Text {
+                text: Translations.move_current_target_hint_text;
+                color: CediniaColors.text_disabled;
+                font-size: Fonts.micro;
             }
         }
     }
@@ -134,10 +133,10 @@ export component MoveTargetSheet inherits ScrimDialog {
                 accepted => { AppState.create_move_subfolder(); }
             }
 
-            // Placeholder shown while the field is empty.
+            // Placeholder shown while the field is empty (aligned with TextInput x: 8px).
             if AppState.move_target_input == "" : Text {
-                x: 12px;
-                width: parent.width - 24px;
+                x: 8px;
+                width: parent.width - 16px;
                 height: parent.height;
                 text: Translations.move_new_subfolder_placeholder_text;
                 color: CediniaColors.text_disabled;
@@ -158,26 +157,56 @@ export component MoveTargetSheet inherits ScrimDialog {
     }
 
     // Status / validation feedback
-    if AppState.move_status_text != "" : Text {
-        text: AppState.move_status_text;
-        color: CediniaColors.warning;
-        font-size: Fonts.caption;
-        wrap: TextWrap.word-wrap;
+    if AppState.move_status_text != "" : Rectangle {
+        border-radius: 8px;
+        background: CediniaColors.danger.with-alpha(0.12);
+        border-width: 1px;
+        border-color: CediniaColors.danger.with-alpha(0.4);
+        height: move_status_txt.preferred-height + 14px;
+        move_status_txt := Text {
+            x: 10px;
+            y: 7px;
+            width: parent.width - 20px;
+            text: AppState.move_status_text;
+            color: CediniaColors.danger;
+            font-size: Fonts.caption;
+            wrap: TextWrap.word-wrap;
+        }
     }
 
     // ---- Warnings ----
-    if AppState.move_emptied_groups > 0 : Text {
-        text: Translations.move_emptied_groups_warning_text;
-        color: CediniaColors.warning;
-        font-size: Fonts.body_lg;
-        wrap: TextWrap.word-wrap;
+    if AppState.move_emptied_groups > 0 : Rectangle {
+        border-radius: 8px;
+        background: CediniaColors.warning.with-alpha(0.12);
+        border-width: 1px;
+        border-color: CediniaColors.warning.with-alpha(0.4);
+        height: move_empty_warn_txt.preferred-height + 14px;
+        move_empty_warn_txt := Text {
+            x: 10px;
+            y: 7px;
+            width: parent.width - 20px;
+            text: Translations.move_emptied_groups_warning_text;
+            color: CediniaColors.warning;
+            font-size: Fonts.caption;
+            wrap: TextWrap.word-wrap;
+        }
     }
 
-    if !AppState.move_use_mediastore : Text {
-        text: Translations.move_cloud_risk_warning_text;
-        color: CediniaColors.warning;
-        font-size: Fonts.caption;
-        wrap: TextWrap.word-wrap;
+    if !AppState.move_use_mediastore : Rectangle {
+        border-radius: 8px;
+        background: CediniaColors.warning.with-alpha(0.10);
+        border-width: 1px;
+        border-color: CediniaColors.warning.with-alpha(0.35);
+        height: move_cloud_warn_txt.preferred-height + 14px;
+        move_cloud_warn_txt := Text {
+            x: 10px;
+            y: 7px;
+            width: parent.width - 20px;
+            text: Translations.move_cloud_risk_warning_text;
+            color: CediniaColors.warning;
+            font-size: Fonts.caption;
+            wrap: TextWrap.word-wrap;
+        }
     }
 
     Divider {}

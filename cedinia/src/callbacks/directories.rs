@@ -329,7 +329,7 @@ pub(crate) fn wire_directories(
     }
 }
 
-fn normalize_path(path: impl AsRef<std::path::Path>) -> PathBuf {
+pub(crate) fn normalize_path(path: impl AsRef<std::path::Path>) -> PathBuf {
     let s = path.as_ref().to_string_lossy();
     let trimmed = s.trim_end_matches(['/', '\\']);
     PathBuf::from(if trimmed.is_empty() { "/" } else { trimmed })

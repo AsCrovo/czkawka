@@ -246,7 +246,7 @@ export component MainWindow inherits Window {
         height: root.height
             - root.safe-area-insets.top
             - max(AppState.inset_bottom, root.safe-area-insets.bottom);
-        closed => { AppState.smart_select_visible = false; }
+        closed => { AppState.cancel_smart_select(); }
     }
 
     if AppState.scan_state == ScanState.Stopping : Rectangle {

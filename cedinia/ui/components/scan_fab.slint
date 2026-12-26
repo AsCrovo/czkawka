@@ -29,12 +29,16 @@ export component ScanFab inherits Rectangle {
         }
     }
 
-    Text {
-        text: AppState.scan_state == ScanState.Scanning || AppState.scan_state == ScanState.Stopping
-            ? "⏹" : "▶";
-        font-size: Fonts.display_sm;
-        color: (!AppState.storage_permission_granted || AppState.scan_state == ScanState.Stopping) ? CediniaColors.fg_on_accent_disabled : CediniaColors.fg_on_accent;
-        horizontal-alignment: TextHorizontalAlignment.center;
-        vertical-alignment: TextVerticalAlignment.center;
+    Image {
+        source: AppState.scan_state == ScanState.Scanning || AppState.scan_state == ScanState.Stopping
+            ? @image-url("../../icons/cedinia_stop.svg")
+            : @image-url("../../icons/cedinia_play.svg");
+        colorize: (!AppState.storage_permission_granted || AppState.scan_state == ScanState.Stopping)
+            ? CediniaColors.fg_on_accent_disabled
+            : CediniaColors.fg_on_accent;
+        width: 24px;
+        height: 24px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
     }
 }

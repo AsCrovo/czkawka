@@ -27,7 +27,7 @@
   参考项永远不被勾选且满足保留护栏；默认开启 `smart_select_keep_at_least_one=true`，`smart_select_keep_folder_no_dedup=false`（严格去重，每组仅留 1 项）；偏好持久化在 `cedinia_settings.json`。
 
 - **独立版本线与固定发布签名**：
-  当前应用版本 `12.0.3`；fork 使用独立 release tag（`cedinia-cjk-vX.Y.Z`）与固定 keystore，可与历史 fork 包直接覆盖安装升级；与上游官方 `Nightly` 包签名不同，不能互相覆盖安装。详见第 3 节。
+  当前应用版本 `12.1.0`（`versionCode = 7`）；fork 使用独立 release tag（`cedinia-cjk-vX.Y.Z`）与固定 keystore，可与历史 fork 包直接覆盖安装升级；与上游官方 `Nightly` 包签名不同，不能互相覆盖安装。详见第 3 节。
 
 ## 2. 核心文件映射
 
@@ -35,7 +35,7 @@
 
 | 文件 | 作用 / 要点 |
 |---|---|
-| `cedinia/Cargo.toml` | 包版本 `12.0.3`；`[lib] crate-type = ["cdylib", "rlib"]`；Android 打包元数据（`package = io.github.qarmin.cedinia`，仓库内 `min_sdk_version = 21`、`target_sdk_version = 34`，CI 用 sed 改成 `MIN_SDK_VERSION=26`、`TARGET_SDK_VERSION=35`；签名 profile dev / rdebug / release 均指向 `cedinia/android/keystore/*.keystore`）。 |
+| `cedinia/Cargo.toml` | 包版本 `12.1.0`；`[lib] crate-type = ["cdylib", "rlib"]`；Android 打包元数据（`package = io.github.qarmin.cedinia`，仓库内 `min_sdk_version = 21`、`target_sdk_version = 34`，CI 用 sed 改成 `MIN_SDK_VERSION=26`、`TARGET_SDK_VERSION=35`；签名 profile dev / rdebug / release 均指向 `cedinia/android/keystore/*.keystore`）。 |
 | `cedinia/src/common.rs` | `FileEntry` 列索引常量：`STR_IDX_NAME/PATH/SIZE/MODIFIED`、`INT_IDX_MOD_HI/LO`、`INT_IDX_SIZE_HI/LO` 及各工具的 `StrData*` / `IntData*` 枚举与最大列数。 |
 | `cedinia/src/model.rs` | 行模型构建、`toggle_row` / `count_checked`、画廊分组与 `prune_gallery_groups`；含 17 个单测。 |
 | `cedinia/src/scanners.rs` | 各工具 `scan_*` 扫描构建器（封装 `czkawka_core` 的 search/progress 并转换成 `FileItem`）。 |
@@ -60,8 +60,8 @@
 ## 3. 硬约束与避坑清单
 
 - **每次改动同步递增 versionCode / versionName**：
-  功能或发布改动需同步递增 `cedinia/Cargo.toml` 的 `version`、`cedinia/android/app/build.gradle.kts` 的 `versionCode` 与 `versionName`，并更新 `cedinia/ui/screens/settings_screen.slint` 的 `Cedinia X.Y.Z` 显示（当前仍是 `Cedinia 12.0.2`，未跟到 12.0.3，属于已知遗漏）及 README 版本说明。
-  cargo-apk 从 Cargo 包版本生成 APK `versionCode = (1 << 24) | (major << 16) | (minor << 8) | patch`（12.0.3 -> `17563651`）；gradle 的 `versionCode` 是独立整数（当前 `3`），必须单独递增；`misc/change_version.py` 不会自动改 `versionCode`。
+  功能或发布改动需同步递增 `cedinia/Cargo.toml` 的 `version`、`cedinia/android/app/build.gradle.kts` 的 `versionCode` 与 `versionName`，并更新 `cedinia/ui/screens/settings_screen.slint` 的 `Cedinia X.Y.Z` 显示（当前为 `Cedinia 12.1.0`）及 README 版本说明。
+  cargo-apk 从 Cargo 包版本生成 APK `versionCode = (1 << 24) | (major << 16) | (minor << 8) | patch`（12.1.0 -> `17563904`）；gradle 的 `versionCode` 是独立整数（当前 `7`），必须单独递增；`misc/change_version.py` 不会自动改 `versionCode`。
 
 - **新增中文文案必须检查 `cedinia-cjk.ttf` 字形覆盖**：
   任何中文文案改动后，必须确认 `i18n/zh-CN/cedinia.ftl` 与 `ui/**/*.slint` 中的汉字、CJK 标点、全角符号都在内嵌字体 cmap 中，否则会出现豆腐块（□）。检查命令（在仓库根目录执行，无缺失时退出码 0）：

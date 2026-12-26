@@ -59,6 +59,25 @@ pub(crate) fn find_next_selected_index(checked_indices: &[usize], cursor: Option
     })
 }
 
+/// Step backward circularly through a sorted list of checked indices, ending strictly before `cursor`.
+pub(crate) fn find_prev_selected_index(checked_indices: &[usize], cursor: Option<usize>) -> Option<JumpTarget> {
+    if checked_indices.is_empty() {
+        return None;
+    }
+
+    let last = checked_indices.len() - 1;
+    let pos = match cursor {
+        Some(cur) => checked_indices.iter().rposition(|&idx| idx < cur).unwrap_or(last),
+        None => last,
+    };
+
+    Some(JumpTarget {
+        index: checked_indices[pos],
+        position_1based: pos + 1,
+        total: checked_indices.len(),
+    })
+}
+
 /// Compute `(item_top, total_height)` in logical pixels for a flat `ResultsList`.
 pub(crate) fn list_item_top_and_total(is_headers: &[bool], target_idx: usize) -> (f32, f32) {
     let mut top = 0.0f32;
@@ -137,6 +156,21 @@ pub(crate) fn find_next_gallery_target(coords: &[GalleryJumpCoord], cursor: Opti
     Some((coords[pos], pos + 1, coords.len()))
 }
 
+/// Step backward circularly through gallery checked coordinates strictly before `(group_idx, item_idx)`.
+pub(crate) fn find_prev_gallery_target(coords: &[GalleryJumpCoord], cursor: Option<(usize, usize)>) -> Option<(GalleryJumpCoord, usize, usize)> {
+    if coords.is_empty() {
+        return None;
+    }
+
+    let last = coords.len() - 1;
+    let pos = match cursor {
+        Some(cur) => coords.iter().rposition(|c| (c.group_idx, c.item_idx) < cur).unwrap_or(last),
+        None => last,
+    };
+
+    Some((coords[pos], pos + 1, coords.len()))
+}
+
 /// Compute the vertical scroll offset for `group_idx` inside `SimilarImagesGallery`.
 pub(crate) fn gallery_scroll_y_for_group(group_count: usize, group_idx: usize, viewport_height: f32) -> f32 {
     if group_count == 0 {
@@ -188,6 +222,79 @@ pub(crate) fn invalidate_jump_position(win: &MainWindow, new_selected_count: i32
     }
 }
 
+fn perform_jump(win: &MainWindow, viewport_height: f32, viewport_width: f32, forward: bool) {
+    let state = win.global::<AppState>();
+    let tool = state.get_active_tool();
+
+    if tool == ActiveTool::SimilarImages && state.get_similar_images_gallery_mode() {
+        let groups_raw: Vec<Vec<(bool, bool, i32)>> = win
+            .get_similar_images_groups()
+            .iter()
+            .map(|g| g.items.iter().map(|it| (it.checked, it.is_reference, it.flat_idx)).collect())
+            .collect();
+        let coords = gallery_checked_coords(&groups_raw);
+        let g_cur = state.get_jump_gallery_group_idx();
+        let i_cur = state.get_jump_gallery_item_idx();
+        let cursor = (g_cur >= 0 && i_cur >= 0).then_some((g_cur as usize, i_cur as usize));
+
+        let target = if forward {
+            find_next_gallery_target(&coords, cursor)
+        } else {
+            find_prev_gallery_target(&coords, cursor)
+        };
+        let Some((coord, pos_1based, _total)) = target else {
+            reset_jump_state(win);
+            return;
+        };
+
+        let scroll_y = gallery_scroll_y_for_group(groups_raw.len(), coord.group_idx, viewport_height);
+        let scroll_x = gallery_scroll_x_for_item(coord.group_item_count, coord.item_idx, viewport_width);
+
+        state.set_jump_selected_idx(coord.flat_idx as i32);
+        state.set_jump_gallery_group_idx(coord.group_idx as i32);
+        state.set_jump_gallery_item_idx(coord.item_idx as i32);
+        state.set_jump_selected_pos(pos_1based as i32);
+        state.set_jump_scroll_y(scroll_y);
+        state.set_jump_scroll_x(scroll_x);
+        state.set_jump_highlight_active(true);
+        state.set_jump_selected_seq(state.get_jump_selected_seq().wrapping_add(1));
+        return;
+    }
+
+    let model = get_model_for_tool(win, tool);
+    let mut flags = Vec::with_capacity(model.row_count());
+    let mut is_headers = Vec::with_capacity(model.row_count());
+    for entry in model.iter() {
+        flags.push((entry.checked, entry.is_header, entry.is_reference));
+        is_headers.push(entry.is_header);
+    }
+
+    let checked_indices = list_row_checked_indices(&flags);
+    let cur = state.get_jump_selected_idx();
+    let cursor = (cur >= 0).then_some(cur as usize);
+
+    let target = if forward {
+        find_next_selected_index(&checked_indices, cursor)
+    } else {
+        find_prev_selected_index(&checked_indices, cursor)
+    };
+    let Some(target) = target else {
+        reset_jump_state(win);
+        return;
+    };
+
+    let scroll_y = list_scroll_y_for_target(&is_headers, target.index, viewport_height);
+
+    state.set_jump_selected_idx(target.index as i32);
+    state.set_jump_gallery_group_idx(-1);
+    state.set_jump_gallery_item_idx(-1);
+    state.set_jump_selected_pos(target.position_1based as i32);
+    state.set_jump_scroll_y(scroll_y);
+    state.set_jump_scroll_x(0.0);
+    state.set_jump_highlight_active(true);
+    state.set_jump_selected_seq(state.get_jump_selected_seq().wrapping_add(1));
+}
+
 pub(crate) fn wire_jump_selected(window: &MainWindow) {
     {
         let weak = window.as_weak();
@@ -200,66 +307,14 @@ pub(crate) fn wire_jump_selected(window: &MainWindow) {
         let weak = window.as_weak();
         window.global::<AppState>().on_jump_to_next_selected(move |viewport_height, viewport_width| {
             let win = weak.upgrade().expect("MainWindow dropped in on_jump_to_next_selected");
-            let state = win.global::<AppState>();
-            let tool = state.get_active_tool();
-
-            if tool == ActiveTool::SimilarImages && state.get_similar_images_gallery_mode() {
-                let groups_raw: Vec<Vec<(bool, bool, i32)>> = win
-                    .get_similar_images_groups()
-                    .iter()
-                    .map(|g| g.items.iter().map(|it| (it.checked, it.is_reference, it.flat_idx)).collect())
-                    .collect();
-                let coords = gallery_checked_coords(&groups_raw);
-                let g_cur = state.get_jump_gallery_group_idx();
-                let i_cur = state.get_jump_gallery_item_idx();
-                let cursor = (g_cur >= 0 && i_cur >= 0).then_some((g_cur as usize, i_cur as usize));
-
-                let Some((coord, pos_1based, _total)) = find_next_gallery_target(&coords, cursor) else {
-                    reset_jump_state(&win);
-                    return;
-                };
-
-                let scroll_y = gallery_scroll_y_for_group(groups_raw.len(), coord.group_idx, viewport_height);
-                let scroll_x = gallery_scroll_x_for_item(coord.group_item_count, coord.item_idx, viewport_width);
-
-                state.set_jump_selected_idx(coord.flat_idx as i32);
-                state.set_jump_gallery_group_idx(coord.group_idx as i32);
-                state.set_jump_gallery_item_idx(coord.item_idx as i32);
-                state.set_jump_selected_pos(pos_1based as i32);
-                state.set_jump_scroll_y(scroll_y);
-                state.set_jump_scroll_x(scroll_x);
-                state.set_jump_highlight_active(true);
-                state.set_jump_selected_seq(state.get_jump_selected_seq().wrapping_add(1));
-                return;
-            }
-
-            let model = get_model_for_tool(&win, tool);
-            let mut flags = Vec::with_capacity(model.row_count());
-            let mut is_headers = Vec::with_capacity(model.row_count());
-            for entry in model.iter() {
-                flags.push((entry.checked, entry.is_header, entry.is_reference));
-                is_headers.push(entry.is_header);
-            }
-
-            let checked_indices = list_row_checked_indices(&flags);
-            let cur = state.get_jump_selected_idx();
-            let cursor = (cur >= 0).then_some(cur as usize);
-
-            let Some(target) = find_next_selected_index(&checked_indices, cursor) else {
-                reset_jump_state(&win);
-                return;
-            };
-
-            let scroll_y = list_scroll_y_for_target(&is_headers, target.index, viewport_height);
-
-            state.set_jump_selected_idx(target.index as i32);
-            state.set_jump_gallery_group_idx(-1);
-            state.set_jump_gallery_item_idx(-1);
-            state.set_jump_selected_pos(target.position_1based as i32);
-            state.set_jump_scroll_y(scroll_y);
-            state.set_jump_scroll_x(0.0);
-            state.set_jump_highlight_active(true);
-            state.set_jump_selected_seq(state.get_jump_selected_seq().wrapping_add(1));
+            perform_jump(&win, viewport_height, viewport_width, true);
+        });
+    }
+    {
+        let weak = window.as_weak();
+        window.global::<AppState>().on_jump_to_prev_selected(move |viewport_height, viewport_width| {
+            let win = weak.upgrade().expect("MainWindow dropped in on_jump_to_prev_selected");
+            perform_jump(&win, viewport_height, viewport_width, false);
         });
     }
 }
@@ -429,6 +484,36 @@ mod tests {
         assert_eq!(gallery_scroll_y_for_group(10, 4, 600.0), 1122.0);
         // Last group (9): top = 2727 -> clamped to 2430.
         assert_eq!(gallery_scroll_y_for_group(10, 9, 600.0), 2430.0);
+    }
+
+    #[test]
+    fn find_prev_selected_cycles_and_wraps() {
+        let checked = [2, 5, 9];
+        assert_eq!(find_prev_selected_index(&[], None), None);
+        assert_eq!(find_prev_selected_index(&checked, None).unwrap(), JumpTarget { index: 9, position_1based: 3, total: 3 });
+        assert_eq!(find_prev_selected_index(&checked, Some(9)).unwrap(), JumpTarget { index: 5, position_1based: 2, total: 3 });
+        assert_eq!(find_prev_selected_index(&checked, Some(5)).unwrap(), JumpTarget { index: 2, position_1based: 1, total: 3 });
+        assert_eq!(find_prev_selected_index(&checked, Some(2)).unwrap(), JumpTarget { index: 9, position_1based: 3, total: 3 });
+        assert_eq!(find_prev_selected_index(&checked, Some(0)).unwrap(), JumpTarget { index: 9, position_1based: 3, total: 3 });
+        assert_eq!(find_prev_selected_index(&[7], Some(7)).unwrap(), JumpTarget { index: 7, position_1based: 1, total: 1 });
+    }
+
+    #[test]
+    fn find_prev_gallery_target_cycles_backward() {
+        let groups = vec![
+            vec![(true, false, 1), (true, false, 2)],
+            vec![(false, false, 4), (true, false, 5)],
+        ];
+        let coords = gallery_checked_coords(&groups);
+        assert_eq!(find_prev_gallery_target(&[], None), None);
+        let (c1, p1, tot) = find_prev_gallery_target(&coords, None).unwrap();
+        assert_eq!((c1.group_idx, c1.item_idx, p1, tot), (1, 1, 3, 3));
+        let (c2, p2, _) = find_prev_gallery_target(&coords, Some((c1.group_idx, c1.item_idx))).unwrap();
+        assert_eq!((c2.group_idx, c2.item_idx, p2), (0, 1, 2));
+        let (c3, p3, _) = find_prev_gallery_target(&coords, Some((c2.group_idx, c2.item_idx))).unwrap();
+        assert_eq!((c3.group_idx, c3.item_idx, p3), (0, 0, 1));
+        let (c4, p4, _) = find_prev_gallery_target(&coords, Some((c3.group_idx, c3.item_idx))).unwrap();
+        assert_eq!((c4.group_idx, c4.item_idx, p4), (1, 1, 3));
     }
 
     #[test]

@@ -395,7 +395,7 @@ public class CediniaFilePicker {
                 try {
                     Uri contentUri = queryMediaStoreUri(activity, path);
                     if (contentUri == null) {
-                        Log.w(TAG, "openFile: no MediaStore entry for " + path + " – opening folder");
+                        Log.w(TAG, "openFile: no MediaStore entry for " + path + " - opening folder");
                         String parent = new java.io.File(path).getParent();
                         if (parent != null) openFolderInternal(activity, parent);
                         return;
@@ -847,6 +847,7 @@ public class CediniaFilePicker {
         int moved;
         int failed;
         int skippedSameDir;
+        int fallbackMoved;
         boolean cancelled;
         final ArrayList<String> movedSources = new ArrayList<String>();
         final ArrayList<String> errors = new ArrayList<String>();
@@ -893,6 +894,13 @@ public class CediniaFilePicker {
         batch.activity = activity;
         batch.useMediaStore = useMediaStore;
         synchronized (MOVE_LOCK) {
+            if (sPending != null) {
+                Log.w(TAG, "moveToFolder: rejecting concurrent batch while previous batch is active");
+                batch.stats.failed = Math.max(1, paths.size());
+                batch.stats.errors.add("another move operation is already in progress");
+                finishBatch(batch);
+                return;
+            }
             sPending = batch;
         }
 
@@ -936,9 +944,8 @@ public class CediniaFilePicker {
                 continue;
             }
             if (it.srcParent.equals(targetDir)) {
-                // Never treat a same-directory move as a rename/overwrite.
+                // Never treat a same-directory move as a rename/overwrite or error.
                 batch.stats.skippedSameDir++;
-                batch.stats.errors.add(raw + "\n  already in the target directory");
                 continue;
             }
             if (!isSameVolume(raw, targetDir)) {
@@ -1103,8 +1110,8 @@ public class CediniaFilePicker {
             Log.w(TAG, "handleWriteRequestResult: no pending batch");
             return;
         }
-        if (resultCode != Activity.RESULT_OK) {
-            Log.i(TAG, "handleWriteRequestResult: user declined write access - aborting");
+        if (resultCode != Activity.RESULT_OK || activity == null) {
+            Log.i(TAG, "handleWriteRequestResult: declined or detached - aborting");
             batch.stats.cancelled = true;
             batch.stats.failed += batch.uris.size();
             batch.uris.clear();
@@ -1153,6 +1160,9 @@ public class CediniaFilePicker {
             String err = moveFileHardened(batch.activity, it.srcPath, it.targetDir);
             if (err == null) {
                 batch.stats.moved++;
+                if (batch.useMediaStore) {
+                    batch.stats.fallbackMoved++;
+                }
                 batch.stats.movedSources.add(it.srcPath);
             } else {
                 batch.stats.failed++;
@@ -1204,6 +1214,7 @@ public class CediniaFilePicker {
                 out.write(buf, 0, n);
             }
             out.flush();
+            ((FileOutputStream) out).getFD().sync();
         } catch (Exception e) {
             closeQuietly(in);
             closeQuietly(out);
@@ -1302,7 +1313,8 @@ public class CediniaFilePicker {
           .append(batch.stats.failed).append(SEP_FIELD)
           .append(batch.stats.skippedSameDir).append(SEP_FIELD)
           .append(batch.stats.cancelled ? 1 : 0).append(SEP_FIELD)
-          .append(batch.stats.movedSources.size());
+          .append(batch.stats.movedSources.size()).append(SEP_FIELD)
+          .append(batch.stats.fallbackMoved);
         for (String ok : batch.stats.movedSources) {
             sb.append(SEP_RECORD).append(ok);
         }
@@ -1387,13 +1399,12 @@ public class CediniaFilePicker {
     }
 
     private static String volumeRootOf(String absPath) {
-        String p = normalizeDirPath(absPath);
+        String p = canonicalPrimaryPath(normalizeDirPath(absPath));
         if (p.isEmpty()) {
             return null;
         }
         String primary = "/storage/emulated/0";
-        if (p.equals(primary) || p.startsWith(primary + "/")
-                || p.equals("/sdcard") || p.startsWith("/sdcard/")) {
+        if (p.equals(primary) || p.startsWith(primary + "/")) {
             return primary;
         }
         if (p.startsWith("/storage/")) {

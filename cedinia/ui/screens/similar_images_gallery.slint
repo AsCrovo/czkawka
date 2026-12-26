@@ -190,9 +190,26 @@ component GalleryImageCell {
                     border-radius: 12px;
                     background: CediniaColors.accent;
                     z: 5;
+                    Image {
+                        source: @image-url("../../icons/cedinia_check.svg");
+                        colorize: CediniaColors.fg_on_accent;
+                        width: 14px;
+                        height: 14px;
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                    }
+                }
+                if root.is_reference : Rectangle {
+                    x: 6px;
+                    y: 6px;
+                    width: 24px;
+                    height: 24px;
+                    border-radius: 12px;
+                    background: CediniaColors.reference_border;
+                    z: 5;
                     Text {
-                        text: Translations.ok_text;
-                        color: CediniaColors.fg_on_accent;
+                        text: "R";
+                        color: CediniaColors.fg_on_danger;
                         font-size: Fonts.caption;
                         font-weight: Fonts.bold;
                         horizontal-alignment: TextHorizontalAlignment.center;
@@ -267,20 +284,36 @@ component GalleryToggleBar {
             padding-bottom: 8px;
             spacing: 8px;
 
-            if AppState.selected_count > 0 : TouchButton {
-                label: "X";
-                min_h: 36px;
-                bg: CediniaColors.danger;
-                fg: CediniaColors.fg_on_danger;
-                clicked => { AppState.request_gallery_delete(); }
+            if AppState.selected_count > 0 : Rectangle {
+                width: 38px;
+                height: 36px;
+                border-radius: 8px;
+                background: g_del_ta.pressed ? CediniaColors.danger.brighter(0.15) : CediniaColors.danger;
+                g_del_ta := TouchArea { clicked => { AppState.request_gallery_delete(); } }
+                Image {
+                    source: @image-url("../../icons/cedinia_trash.svg");
+                    colorize: CediniaColors.fg_on_danger;
+                    width: 20px;
+                    height: 20px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                }
             }
 
-            if AppState.selected_count > 0 : TouchButton {
-                label: Translations.move_button_text;
-                min_h: 36px;
-                bg: CediniaColors.accent_muted;
-                fg: CediniaColors.accent_light;
-                clicked => { AppState.request_move(); }
+            if AppState.selected_count > 0 : Rectangle {
+                width: 38px;
+                height: 36px;
+                border-radius: 8px;
+                background: g_mov_ta.pressed ? CediniaColors.accent_muted.brighter(0.15) : CediniaColors.accent_muted;
+                g_mov_ta := TouchArea { clicked => { AppState.request_move(); } }
+                Image {
+                    source: @image-url("../../icons/cedinia_move.svg");
+                    colorize: CediniaColors.accent_light;
+                    width: 20px;
+                    height: 20px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                }
             }
 
             if AppState.selected_count > 0 : StatusChip {
@@ -362,11 +395,47 @@ export component SimilarImagesGallery {
             vertical-stretch: 1.0;
             background: CediniaColors.bg_primary;
 
-            EmptyState {
-                message: AppState.scan_state == ScanState.Scanning
-                    ? Translations.scanning_fallback_text
-                    : Translations.no_results_text;
-                message_font_size: 15px;
+            VerticalLayout {
+                alignment: LayoutAlignment.center;
+                spacing: 12px;
+
+                EmptyState {
+                    message: AppState.scan_state == ScanState.Scanning
+                        ? Translations.scanning_fallback_text
+                        : Translations.no_results_text;
+                    message_font_size: 15px;
+                }
+
+                if !AppState.storage_permission_granted : Rectangle {
+                    height: g_perm_vl.preferred-height + 24px;
+                    width: min(parent.width - 48px, 320px);
+                    x: (parent.width - self.width) / 2;
+                    border-radius: 10px;
+                    background: CediniaColors.bg_elevated;
+                    border-width: 1px;
+                    border-color: CediniaColors.warning.with-alpha(0.5);
+
+                    g_perm_vl := VerticalLayout {
+                        padding: 12px;
+                        spacing: 10px;
+
+                        Text {
+                            text: Translations.no_permission_scan_warning_text;
+                            color: CediniaColors.warning;
+                            font-size: Fonts.body_lg;
+                            wrap: TextWrap.word-wrap;
+                            horizontal-alignment: TextHorizontalAlignment.center;
+                        }
+
+                        TouchButton {
+                            label: Translations.grant_text;
+                            min_h: 40px;
+                            bg: CediniaColors.accent_muted;
+                            fg: CediniaColors.accent_light;
+                            clicked => { AppState.request_storage_permission(); }
+                        }
+                    }
+                }
             }
         }
 
@@ -384,7 +453,9 @@ export component SimilarImagesGallery {
             }
 
             // Fixed 303px height must stay in sync with jump_selected::GALLERY_GROUP_HEIGHT.
-            for group[group_idx] in root.groups : Rectangle {
+            for group[group_idx] in root.groups : VerticalLayout {
+                spacing: 0px;
+                Rectangle {
                 height: 303px;
                 border-radius: 10px;
                 background: (AppState.jump_highlight_active && AppState.jump_gallery_group_idx == group_idx)
@@ -434,6 +505,7 @@ export component SimilarImagesGallery {
                     sgr := SwipeGestureHandler {
                         property <length> committed_x: 0px;
                         property <int> _row_jump_seq: AppState.jump_selected_seq;
+                        property <int> _row_group_idx: group_idx;
                         init => {
                             if (AppState.jump_gallery_group_idx == group_idx && AppState.jump_selected_pos > 0) {
                                 self.committed_x = -AppState.jump_scroll_x;
@@ -442,6 +514,13 @@ export component SimilarImagesGallery {
                         changed _row_jump_seq => {
                             if (AppState.jump_gallery_group_idx == group_idx && AppState.jump_selected_pos > 0) {
                                 self.committed_x = -AppState.jump_scroll_x;
+                            }
+                        }
+                        changed _row_group_idx => {
+                            if (AppState.jump_gallery_group_idx == group_idx && AppState.jump_selected_pos > 0) {
+                                self.committed_x = -AppState.jump_scroll_x;
+                            } else {
+                                self.committed_x = 0px;
                             }
                         }
                         handle-swipe-left: true;
@@ -503,6 +582,12 @@ export component SimilarImagesGallery {
                     }
 
                     Rectangle { height: 1px; background: CediniaColors.divider; }
+                }
+                }
+                // Bottom clearance inside the single `for` child so Slint ListView stays valid.
+                if group_idx == root.groups.length - 1 : Rectangle {
+                    height: 84px;
+                    background: transparent;
                 }
             }
         }
@@ -755,9 +840,12 @@ export component SimilarImagesGallery {
     if groups.length > 0 && AppState.selected_count > 0 : JumpSelectedFab {
         x: 16px;
         y: root.height - self.height - 22px;
-        max_w: max(120px, root.width - 104px);
+        max_w: max(140px, root.width - 104px);
         z: 20;
-        clicked => {
+        prev_clicked => {
+            AppState.jump_to_prev_selected(max(0px, root.height - 52px), max(0px, root.width - 16px));
+        }
+        next_clicked => {
             AppState.jump_to_next_selected(max(0px, root.height - 52px), max(0px, root.width - 16px));
         }
     }

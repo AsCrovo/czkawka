@@ -81,11 +81,13 @@ component DynamicToolItem {
       : t == ActiveTool.SameMusic        ? Translations.tool_same_music_text
       : t == ActiveTool.BadNames         ? Translations.tool_bad_names_text
       : t == ActiveTool.ExifRemover      ? Translations.tool_exif_remover_text
+      : t == ActiveTool.SimilarVideos    ? Translations.tool_similar_videos_text
       : t == ActiveTool.DiskUsage        ? Translations.tool_disk_usage_text
       : "Cedinia";
 
     property <image> t_icon:
         t == ActiveTool.SimilarImages    ? @image-url("../../icons/cedinia_image.svg")
+      : t == ActiveTool.SimilarVideos    ? @image-url("../../../krokiet/icons/krokiet_type_video.svg")
       : t == ActiveTool.EmptyFolders     ? @image-url("../../icons/cedinia_folder_empty.svg")
       : @image-url("../../icons/cedinia_duplicate.svg");
 

@@ -104,15 +104,15 @@ pub(crate) fn detect_storage_volumes() -> Vec<VolumeEntry> {
 pub(crate) fn classify_mountpoint(path: &str) -> String {
     if path.contains("emulated/0") || path == "/sdcard" || path == "/storage/self/primary" || path == "/mnt/sdcard" {
         crate::flc!("volume_internal_storage")
-    } else if path.contains("emulated/1")
-        || path.contains("extSdCard")
-        || path.contains("external_sd")
-        || path.contains("sdcard1")
-        || path.contains("sdcard2")
-        || path.starts_with("/storage/")
-        || path.starts_with("/mnt/media_rw/")
-    {
+    } else if path.contains("emulated/1") || path.contains("extSdCard") || path.contains("external_sd") || path.contains("sdcard1") || path.contains("sdcard2") {
         crate::flc!("volume_sd_card")
+    } else if let Some(rest) = path.strip_prefix("/storage/").or_else(|| path.strip_prefix("/mnt/media_rw/")) {
+        let vol_id = rest.split('/').next().unwrap_or(rest);
+        if vol_id.is_empty() {
+            crate::flc!("volume_storage")
+        } else {
+            format!("{} ({vol_id})", crate::flc!("volume_storage"))
+        }
     } else {
         crate::flc!("volume_storage")
     }
@@ -163,4 +163,18 @@ pub(crate) fn count_files_and_dirs_stoppable(root: &std::path::Path, stop: &Arc<
         }
     }
     (files, dirs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classify_mountpoint_labels_internal_sd_and_external_volumes() {
+        assert_eq!(classify_mountpoint("/storage/emulated/0"), crate::flc!("volume_internal_storage"));
+        assert_eq!(classify_mountpoint("/sdcard"), crate::flc!("volume_internal_storage"));
+        assert_eq!(classify_mountpoint("/storage/self/primary"), crate::flc!("volume_internal_storage"));
+        assert_eq!(classify_mountpoint("/storage/emulated/1"), crate::flc!("volume_sd_card"));
+        assert_eq!(classify_mountpoint("/storage/FAEB-190A"), format!("{} (FAEB-190A)", crate::flc!("volume_storage")));
+    }
 }

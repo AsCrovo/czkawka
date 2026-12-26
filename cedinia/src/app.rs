@@ -15,8 +15,8 @@ use crate::callbacks::{
     wire_licenses_popup, wire_notification_settings, wire_open_path, wire_open_url, wire_permission, wire_save_settings_now, wire_scan, wire_selection,
 };
 use crate::compare::wire_compare;
-use crate::model::make_file_model;
-use crate::scan_runner::{FileItem, ScanResult, ScanResultHandler, start_worker};
+use crate::model::{make_file_model, update_selected_summary};
+use crate::scan_runner::{FileItem, ScanCommand, ScanResult, ScanResultHandler, start_worker};
 use crate::set_initial_gui_infos::set_initial_gui_infos;
 use crate::settings::{apply_settings_to_gui, collect_settings_from_gui, load_dirs, load_settings, save_dirs, save_settings};
 use crate::thumbnail_loader::{ThumbnailData, collect_thumb_tasks, make_placeholder_image, rgba_to_slint_image, spawn_thumbnail_loader};
@@ -60,6 +60,23 @@ pub(crate) fn with_main_window<F: FnOnce(&MainWindow)>(f: F) {
     }
 }
 
+thread_local! {
+    static THUMB_STATE: std::cell::RefCell<Option<(Arc<AtomicU32>, Arc<std::sync::Mutex<Arc<AtomicBool>>>)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Cancel all active thumbnail workers and advance the thumbnail generation counter
+/// so stale results from before a delete/move prune can never overwrite shifted cards.
+pub(crate) fn invalidate_thumbnails() {
+    THUMB_STATE.with(|cell| {
+        if let Some((thumb_gen, thumb_cancel)) = cell.borrow().as_ref() {
+            thumb_gen.fetch_add(1, Ordering::SeqCst);
+            let guard = thumb_cancel.lock().unwrap_or_else(|e| e.into_inner());
+            guard.store(true, Ordering::Relaxed);
+        }
+    });
+}
+
 #[cfg(target_os = "android")]
 pub fn on_directory_picked(path: String, is_include: bool) {
     log::info!("on_directory_picked: path='{}' is_include={}", path, is_include);
@@ -67,13 +84,21 @@ pub fn on_directory_picked(path: String, is_include: bool) {
         let guard = cell.borrow();
         if let Some((weak, inc, exc, refr)) = guard.as_ref() {
             if let Some(win) = weak.upgrade() {
+                let nb = crate::callbacks::normalize_path(&path);
                 if is_include {
-                    inc.borrow_mut().push(PathBuf::from(&path));
+                    let mut inc_mut = inc.borrow_mut();
+                    if !inc_mut.contains(&nb) {
+                        inc_mut.push(nb);
+                    }
                 } else {
-                    exc.borrow_mut().push(PathBuf::from(&path));
+                    let mut exc_mut = exc.borrow_mut();
+                    if !exc_mut.contains(&nb) {
+                        exc_mut.push(nb);
+                    }
                 }
                 win.set_included_dirs_model(build_included_model(&inc.borrow(), &refr.borrow()));
                 win.set_excluded_dirs_model(build_excluded_model(&exc.borrow()));
+                crate::volumes::refresh_volumes_flags(&win, &inc.borrow(), &exc.borrow());
 
                 let settings = crate::settings::collect_settings_from_gui(&win);
                 crate::settings::save_settings(&settings);
@@ -102,32 +127,38 @@ pub fn run_app_with_insets(inset_bottom_px: f32, scale: f32, _unused: ()) {
     run_app_inner(inset_bottom_px, scale, None::<()>);
 }
 
-fn set_tool_model(weak: Weak<MainWindow>, items: Vec<FileItem>, setter: fn(&MainWindow, ModelRc<FileEntry>)) {
+fn set_tool_model(weak: Weak<MainWindow>, scan_id: u32, scan_gen: Arc<AtomicU32>, items: Vec<FileItem>, setter: fn(&MainWindow, ModelRc<FileEntry>)) {
     slint::invoke_from_event_loop(move || {
         let win = weak.upgrade().expect("Failed to upgrade app :(");
+        if scan_id != scan_gen.load(Ordering::SeqCst) {
+            return;
+        }
         setter(&win, make_file_model(items));
+        win.global::<AppState>().set_selected_count(0);
+        win.global::<AppState>().set_selected_size_text(SharedString::default());
         crate::jump_selected::reset_jump_state(&win);
     })
-    .expect("Failed to invoke progress update in event loop");
+    .expect("Failed to invoke model update in event loop");
 }
 
 struct GuiHandler {
     weak: Weak<MainWindow>,
     scan_gen: Arc<AtomicU32>,
+    thumb_gen: Arc<AtomicU32>,
     thumb_tx: std::sync::mpsc::Sender<crate::thumbnail_loader::ThumbnailResult>,
     thumb_cancel: Arc<std::sync::Mutex<Arc<AtomicBool>>>,
 }
 
 impl ScanResultHandler for GuiHandler {
-    fn on_result(&self, result: ScanResult) {
+    fn on_result(&self, scan_id: u32, result: ScanResult) {
         let weak = self.weak.clone();
-        let current_gen = self.scan_gen.load(Ordering::SeqCst);
+        let scan_gen = Arc::clone(&self.scan_gen);
 
         match result {
             ScanResult::Progress(p) => {
                 slint::invoke_from_event_loop(move || {
                     let win = weak.upgrade().expect("Failed to upgrade app :(");
-                    if p.scan_id != current_gen {
+                    if p.scan_id != scan_gen.load(Ordering::SeqCst) {
                         return;
                     }
                     let pd = ProgressData {
@@ -141,41 +172,51 @@ impl ScanResultHandler for GuiHandler {
                 .expect("Failed to invoke progress update in event loop");
             }
 
-            ScanResult::DuplicateFiles(items) => set_tool_model(weak, items, MainWindow::set_duplicate_files_model),
-            ScanResult::EmptyFolders(items) => set_tool_model(weak, items, MainWindow::set_empty_folder_model),
+            ScanResult::DuplicateFiles(items) => set_tool_model(weak, scan_id, scan_gen, items, MainWindow::set_duplicate_files_model),
+            ScanResult::EmptyFolders(items) => set_tool_model(weak, scan_id, scan_gen, items, MainWindow::set_empty_folder_model),
             ScanResult::SimilarImages(items) => {
                 let thumb_tx = self.thumb_tx.clone();
                 let thumb_cancel = Arc::clone(&self.thumb_cancel);
+                let thumb_gen = Arc::clone(&self.thumb_gen);
                 slint::invoke_from_event_loop(move || {
                     let win = weak.upgrade().expect("Failed to upgrade app :(");
+                    if scan_id != scan_gen.load(Ordering::SeqCst) {
+                        return;
+                    }
                     let tasks = collect_thumb_tasks(&items);
                     let ph = make_placeholder_image();
                     let groups = crate::model::build_gallery_groups(&items, &ph);
                     win.set_similar_images_model(make_file_model(items));
                     win.set_similar_images_groups(ModelRc::new(VecModel::from(groups)));
+                    win.global::<AppState>().set_selected_count(0);
+                    win.global::<AppState>().set_selected_size_text(SharedString::default());
                     crate::jump_selected::reset_jump_state(&win);
 
-                    let mut cancel_guard = thumb_cancel.lock().unwrap();
+                    let new_thumb_gen = thumb_gen.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
+                    let mut cancel_guard = thumb_cancel.lock().unwrap_or_else(|e| e.into_inner());
                     cancel_guard.store(true, Ordering::Relaxed);
                     let new_cancel = Arc::new(AtomicBool::new(false));
                     *cancel_guard = new_cancel.clone();
                     drop(cancel_guard);
-                    spawn_thumbnail_loader(tasks, thumb_tx, new_cancel, current_gen);
+                    spawn_thumbnail_loader(tasks, thumb_tx, new_cancel, scan_id, new_thumb_gen);
                 })
-                .expect("Failed to invoke progress update in event loop");
+                .expect("Failed to invoke similar images update in event loop");
             }
-            ScanResult::EmptyFiles(items) => set_tool_model(weak, items, MainWindow::set_empty_files_model),
-            ScanResult::TemporaryFiles(items) => set_tool_model(weak, items, MainWindow::set_temporary_files_model),
-            ScanResult::BigFiles(items) => set_tool_model(weak, items, MainWindow::set_big_files_model),
-            ScanResult::BrokenFiles(items) => set_tool_model(weak, items, MainWindow::set_broken_files_model),
-            ScanResult::BadExtensions(items) => set_tool_model(weak, items, MainWindow::set_bad_extensions_model),
-            ScanResult::SameMusic(items) => set_tool_model(weak, items, MainWindow::set_same_music_model),
-            ScanResult::BadNames(items) => set_tool_model(weak, items, MainWindow::set_bad_names_model),
-            ScanResult::ExifRemover(items) => set_tool_model(weak, items, MainWindow::set_exif_remover_model),
-            ScanResult::SimilarVideos(items) => set_tool_model(weak, items, MainWindow::set_similar_videos_model),
+            ScanResult::EmptyFiles(items) => set_tool_model(weak, scan_id, scan_gen, items, MainWindow::set_empty_files_model),
+            ScanResult::TemporaryFiles(items) => set_tool_model(weak, scan_id, scan_gen, items, MainWindow::set_temporary_files_model),
+            ScanResult::BigFiles(items) => set_tool_model(weak, scan_id, scan_gen, items, MainWindow::set_big_files_model),
+            ScanResult::BrokenFiles(items) => set_tool_model(weak, scan_id, scan_gen, items, MainWindow::set_broken_files_model),
+            ScanResult::BadExtensions(items) => set_tool_model(weak, scan_id, scan_gen, items, MainWindow::set_bad_extensions_model),
+            ScanResult::SameMusic(items) => set_tool_model(weak, scan_id, scan_gen, items, MainWindow::set_same_music_model),
+            ScanResult::BadNames(items) => set_tool_model(weak, scan_id, scan_gen, items, MainWindow::set_bad_names_model),
+            ScanResult::ExifRemover(items) => set_tool_model(weak, scan_id, scan_gen, items, MainWindow::set_exif_remover_model),
+            ScanResult::SimilarVideos(items) => set_tool_model(weak, scan_id, scan_gen, items, MainWindow::set_similar_videos_model),
             ScanResult::DiskUsage(tree, info) => {
                 slint::invoke_from_event_loop(move || {
                     let win = weak.upgrade().expect("Failed to upgrade app :(");
+                    if scan_id != scan_gen.load(Ordering::SeqCst) {
+                        return;
+                    }
                     crate::disk_usage::show_results(&win, tree, &info);
                 })
                 .expect("Failed to invoke disk usage results in event loop");
@@ -183,7 +224,7 @@ impl ScanResultHandler for GuiHandler {
             ScanResult::Finished(id) => {
                 slint::invoke_from_event_loop(move || {
                     let win = weak.upgrade().expect("Failed to upgrade app :(");
-                    if id != current_gen {
+                    if id != scan_gen.load(Ordering::SeqCst) {
                         return;
                     }
                     let was_stopping = win.global::<AppState>().get_scan_state() == ScanState::Stopping;
@@ -197,6 +238,7 @@ impl ScanResultHandler for GuiHandler {
                             crate::disk_usage::file_count()
                         } else {
                             let model = get_model_for_tool(&win, tool);
+                            update_selected_summary(&win, &model);
                             (0..model.row_count()).filter(|&i| model.row_data(i).is_some_and(|e| !e.is_header)).count()
                         };
                         let status = if file_count > 0 {
@@ -211,7 +253,7 @@ impl ScanResultHandler for GuiHandler {
                         }
                     }
                 })
-                .expect("Failed to invoke progress update in event loop");
+                .expect("Failed to invoke finished update in event loop");
             }
         }
     }
@@ -273,12 +315,17 @@ fn run_app_inner(
     let scan_gen: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
 
     let (thumb_tx, thumb_rx) = std::sync::mpsc::channel::<crate::thumbnail_loader::ThumbnailResult>();
+    let thumb_gen: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
     let thumb_cancel: Arc<std::sync::Mutex<Arc<AtomicBool>>> = Arc::new(std::sync::Mutex::new(Arc::new(AtomicBool::new(false))));
+    THUMB_STATE.with(|cell| {
+        *cell.borrow_mut() = Some((Arc::clone(&thumb_gen), Arc::clone(&thumb_cancel)));
+    });
     let placeholder: Rc<std::cell::OnceCell<slint::Image>> = Rc::new(std::cell::OnceCell::new());
 
     let handler = GuiHandler {
         weak: window.as_weak(),
         scan_gen: Arc::clone(&scan_gen),
+        thumb_gen: Arc::clone(&thumb_gen),
         thumb_tx,
         thumb_cancel: Arc::clone(&thumb_cancel),
     };
@@ -331,6 +378,7 @@ fn run_app_inner(
     let weak = window.as_weak();
     let thumb_rx = Rc::new(std::cell::RefCell::new(thumb_rx));
     let scan_gen_poll = scan_gen;
+    let thumb_gen_poll = thumb_gen;
     let delete_rx_poll = delete_rx;
     let move_rx_poll = move_rx;
     let timer = Timer::default();
@@ -339,23 +387,29 @@ fn run_app_inner(
     timer.start(TimerMode::Repeated, std::time::Duration::from_millis(50), move || {
         let win = weak.upgrade().expect("Failed to upgrade MainWindow weak reference in timer");
         let current_gen = scan_gen_poll.load(Ordering::SeqCst);
+        let current_thumb_gen = thumb_gen_poll.load(Ordering::SeqCst);
 
         {
             let rx = thumb_rx.borrow();
-            while let Ok(tr) = rx.try_recv() {
-                if tr.scan_id != current_gen {
+            let mut applied = 0usize;
+            while applied < crate::thumbnail_loader::UI_THUMB_BATCH_LIMIT
+                && let Ok(tr) = rx.try_recv()
+            {
+                if tr.scan_id != current_gen || tr.thumb_gen != current_thumb_gen {
                     continue;
                 }
-                let img = match tr.data {
-                    ThumbnailData::Loaded(rgba, w, h) => rgba_to_slint_image(&rgba, w, h),
-                    ThumbnailData::Placeholder => placeholder.get_or_init(make_placeholder_image).clone(),
-                };
                 let groups = win.get_similar_images_groups();
                 if let Some(group) = groups.row_data(tr.group_idx)
                     && let Some(mut item) = group.items.row_data(tr.item_idx)
+                    && item.full_path.as_str() == tr.full_path.as_str()
                 {
+                    let img = match tr.data {
+                        ThumbnailData::Loaded(rgba, w, h) => rgba_to_slint_image(&rgba, w, h),
+                        ThumbnailData::Placeholder => placeholder.get_or_init(make_placeholder_image).clone(),
+                    };
                     item.thumbnail = img;
                     group.items.set_row_data(tr.item_idx, item);
+                    applied += 1;
                 }
             }
         }

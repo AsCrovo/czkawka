@@ -17,9 +17,46 @@ pub enum ThumbnailData {
 
 pub struct ThumbnailResult {
     pub scan_id: u32,
+    pub thumb_gen: u32,
     pub group_idx: usize,
     pub item_idx: usize,
+    pub full_path: String,
     pub data: ThumbnailData,
+}
+
+/// Hard cap on on-disk thumbnail cache to prevent unbounded storage growth.
+pub const DISK_CACHE_LIMIT_BYTES: u64 = 256 * 1024 * 1024;
+/// Maximum number of decoded thumbnails applied per 50ms UI timer tick.
+pub const UI_THUMB_BATCH_LIMIT: usize = 12;
+
+pub fn cache_limit_bytes_for_ram_mb(ram_mb: u64) -> u64 {
+    let limit_mb: u64 = if ram_mb <= 2048 {
+        64
+    } else if ram_mb <= 4096 {
+        128
+    } else if ram_mb <= 8192 {
+        192
+    } else {
+        256
+    };
+    limit_mb * 1024 * 1024
+}
+
+pub fn cache_limit_bytes() -> u64 {
+    cache_limit_bytes_for_ram_mb(get_total_ram_mb())
+}
+
+pub fn thumbnail_cache_dir() -> PathBuf {
+    #[cfg(target_os = "android")]
+    {
+        let base = crate::android_cache_path().unwrap_or("/data/data/io.github.qarmin.cedinia/cache");
+        PathBuf::from(base).join("img_thumbnails")
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let base = std::env::var("XDG_CACHE_HOME").map_or_else(|_| PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".cache"), PathBuf::from);
+        base.join("cedinia").join("img_thumbnails")
+    }
 }
 
 fn get_total_ram_mb() -> u64 {
@@ -36,56 +73,33 @@ fn get_total_ram_mb() -> u64 {
     4096
 }
 
-pub fn cache_limit_bytes() -> u64 {
-    let ram_mb = get_total_ram_mb();
-    let limit_mb: u64 = if ram_mb <= 2048 {
-        256
-    } else if ram_mb <= 4096 {
-        1024
-    } else if ram_mb <= 8192 {
-        2048
-    } else {
-        4096
-    };
-    limit_mb * 1024 * 1024
-}
-
-pub fn thumbnail_cache_dir() -> PathBuf {
-    #[cfg(target_os = "android")]
-    {
-        let base = crate::android_cache_path().unwrap_or("/data/data/io.github.qarmin.cedinia/cache");
-        PathBuf::from(base).join("img_thumbnails")
-    }
-    #[cfg(not(target_os = "android"))]
-    {
-        let base = std::env::var("XDG_CACHE_HOME").map_or_else(|_| PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".cache"), PathBuf::from);
-        base.join("cedinia").join("img_thumbnails")
-    }
-}
-
 fn cache_key(path: &str, mtime_secs: u64, file_size: u64) -> String {
     let mut h = xxhash_rust::xxh3::Xxh3::new();
     path.hash(&mut h);
     mtime_secs.hash(&mut h);
     file_size.hash(&mut h);
-    format!("{:016x}.png", h.finish())
+    format!("{:016x}.jpg", h.finish())
 }
 
-fn try_read_png_cache(cache_path: &Path) -> Option<(Vec<u8>, u32, u32)> {
+fn try_read_jpeg_cache(cache_path: &Path) -> Option<(Vec<u8>, u32, u32)> {
     let data = std::fs::read(cache_path).ok()?;
-    let img = image::load_from_memory_with_format(&data, image::ImageFormat::Png).ok()?;
+    let img = image::load_from_memory_with_format(&data, image::ImageFormat::Jpeg).ok()?;
     let rgba = img.into_rgba8();
     let w = rgba.width();
     let h = rgba.height();
     Some((rgba.into_raw(), w, h))
 }
 
-fn try_write_png_cache(cache_path: &Path, rgba: &[u8], w: u32, h: u32) {
+fn try_write_jpeg_cache(cache_path: &Path, rgba: &[u8], w: u32, h: u32) {
     let tmp = cache_path.with_extension("tmp");
     let write = || -> image::ImageResult<()> {
-        use image::ImageEncoder;
+        // Convert RGBA -> RGB for compact JPEG thumbnails (much faster and smaller than PNG).
+        let mut rgb = Vec::with_capacity((w * h * 3) as usize);
+        for px in rgba.as_chunks::<4>().0 {
+            rgb.extend_from_slice(&[px[0], px[1], px[2]]);
+        }
         let f = std::fs::File::create(&tmp).map_err(image::ImageError::IoError)?;
-        image::codecs::png::PngEncoder::new(f).write_image(rgba, w, h, image::ExtendedColorType::Rgba8)
+        image::codecs::jpeg::JpegEncoder::new_with_quality(f, 85).encode(&rgb, w, h, image::ExtendedColorType::Rgb8)
     };
     if write().is_ok() {
         let _ = std::fs::rename(&tmp, cache_path);
@@ -126,7 +140,7 @@ pub fn load_and_resize_thumbnail(path: &str, cache_dir: &Path) -> Option<(Vec<u8
 
     let cache_file = cache_dir.join(cache_key(path, mtime_secs, file_size));
 
-    if let Some(cached) = try_read_png_cache(&cache_file) {
+    if let Some(cached) = try_read_jpeg_cache(&cache_file) {
         let now = filetime::FileTime::now();
         let _ = filetime::set_file_mtime(&cache_file, now);
         trace!("Loaded thumbnail from cache for {path} ({file_size} bytes)");
@@ -138,7 +152,7 @@ pub fn load_and_resize_thumbnail(path: &str, cache_dir: &Path) -> Option<(Vec<u8
         Some(ImgResizeOptions {
             max_width: 256,
             max_height: 256,
-            filter: FirFilterType::Lanczos3,
+            filter: FirFilterType::Bilinear,
         }),
     )
     .ok()?;
@@ -158,7 +172,7 @@ pub fn load_and_resize_thumbnail(path: &str, cache_dir: &Path) -> Option<(Vec<u8
 
     if should_cache {
         trace!("Caching thumbnail for {path} at {w}x{h}");
-        try_write_png_cache(&cache_file, &raw, w, h);
+        try_write_jpeg_cache(&cache_file, &raw, w, h);
     } else {
         trace!("Not caching thumbnail for {path} since it's smaller than 256x256 ({original_width}x{original_height})");
     }
@@ -192,21 +206,56 @@ pub fn collect_thumb_tasks(items: &[FileItem]) -> Vec<(usize, usize, String)> {
     tasks
 }
 
+/// Evict stale thumbnails older than 30 days and enforce a hard LRU disk cap.
 pub fn cleanup_old_thumbnails() {
     let cache_dir = thumbnail_cache_dir();
-    let cutoff = SystemTime::now().checked_sub(Duration::from_secs(30 * 24 * 3600)).unwrap_or(SystemTime::UNIX_EPOCH);
-    if let Ok(entries) = std::fs::read_dir(&cache_dir) {
+    cleanup_thumbnails_in(&cache_dir, DISK_CACHE_LIMIT_BYTES, Duration::from_secs(30 * 24 * 3600));
+}
+
+pub(crate) fn cleanup_thumbnails_in(cache_dir: &Path, max_bytes: u64, max_age: Duration) {
+    let cutoff = SystemTime::now().checked_sub(max_age).unwrap_or(SystemTime::UNIX_EPOCH);
+    let mut survivors: Vec<(PathBuf, u64, SystemTime)> = Vec::new();
+    let mut total_bytes: u64 = 0;
+
+    if let Ok(entries) = std::fs::read_dir(cache_dir) {
         for entry in entries.flatten() {
+            let path = entry.path();
             if let Ok(meta) = entry.metadata()
-                && meta.modified().is_ok_and(|t| t < cutoff)
+                && meta.is_file()
             {
-                let _ = std::fs::remove_file(entry.path());
+                let mtime = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+                if mtime < cutoff {
+                    let _ = std::fs::remove_file(&path);
+                    continue;
+                }
+                let len = meta.len();
+                total_bytes = total_bytes.saturating_add(len);
+                survivors.push((path, len, mtime));
+            }
+        }
+    }
+
+    if total_bytes > max_bytes {
+        // Oldest mtime evicted first.
+        survivors.sort_by_key(|(_, _, mtime)| *mtime);
+        for (path, len, _) in survivors {
+            if total_bytes <= max_bytes {
+                break;
+            }
+            if std::fs::remove_file(&path).is_ok() {
+                total_bytes = total_bytes.saturating_sub(len);
             }
         }
     }
 }
 
-pub fn spawn_thumbnail_loader(tasks: Vec<(usize, usize, String)>, tx: std::sync::mpsc::Sender<ThumbnailResult>, cancel: Arc<AtomicBool>, scan_id: u32) {
+pub fn spawn_thumbnail_loader(
+    tasks: Vec<(usize, usize, String)>,
+    tx: std::sync::mpsc::Sender<ThumbnailResult>,
+    cancel: Arc<AtomicBool>,
+    scan_id: u32,
+    thumb_gen: u32,
+) {
     let cache_dir = thumbnail_cache_dir();
     let _ = std::fs::create_dir_all(&cache_dir);
     let cache_dir = Arc::new(cache_dir);
@@ -270,8 +319,10 @@ pub fn spawn_thumbnail_loader(tasks: Vec<(usize, usize, String)>, tx: std::sync:
                     if tx
                         .send(ThumbnailResult {
                             scan_id,
+                            thumb_gen,
                             group_idx,
                             item_idx,
+                            full_path: path.clone(),
                             data,
                         })
                         .is_err()
@@ -283,7 +334,56 @@ pub fn spawn_thumbnail_loader(tasks: Vec<(usize, usize, String)>, tx: std::sync:
         }
 
         for h in handles {
-            h.join().expect("Thumbnail loader panicked");
+            if h.join().is_err() {
+                log::warn!("Thumbnail loader worker thread panicked");
+            }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cache_limit_caps_mobile_memory_conservatively() {
+        assert_eq!(cache_limit_bytes_for_ram_mb(1024), 64 * 1024 * 1024);
+        assert_eq!(cache_limit_bytes_for_ram_mb(4096), 128 * 1024 * 1024);
+        assert_eq!(cache_limit_bytes_for_ram_mb(8192), 192 * 1024 * 1024);
+        assert_eq!(cache_limit_bytes_for_ram_mb(16384), 256 * 1024 * 1024);
+    }
+
+    #[test]
+    fn cache_key_uses_jpg_extension_and_varies_with_metadata() {
+        let k1 = cache_key("/a/b.jpg", 100, 200);
+        let k2 = cache_key("/a/b.jpg", 101, 200);
+        assert!(k1.ends_with(".jpg"));
+        assert_ne!(k1, k2);
+    }
+
+    #[test]
+    fn cleanup_thumbnails_enforces_lru_size_cap() {
+        let dir = std::env::temp_dir().join(format!("cedinia_thumb_lru_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let old_f = dir.join("old.jpg");
+        let mid_f = dir.join("mid.jpg");
+        let new_f = dir.join("new.jpg");
+        std::fs::write(&old_f, vec![1u8; 400]).unwrap();
+        std::fs::write(&mid_f, vec![2u8; 400]).unwrap();
+        std::fs::write(&new_f, vec![3u8; 400]).unwrap();
+
+        let base = SystemTime::now();
+        let _ = filetime::set_file_mtime(&old_f, filetime::FileTime::from_system_time(base - Duration::from_secs(300)));
+        let _ = filetime::set_file_mtime(&mid_f, filetime::FileTime::from_system_time(base - Duration::from_secs(200)));
+        let _ = filetime::set_file_mtime(&new_f, filetime::FileTime::from_system_time(base - Duration::from_secs(10)));
+
+        cleanup_thumbnails_in(&dir, 850, Duration::from_secs(3600));
+        assert!(!old_f.exists(), "oldest file must be evicted first");
+        assert!(mid_f.exists(), "newer files must remain within cap");
+        assert!(new_f.exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

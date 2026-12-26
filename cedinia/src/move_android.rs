@@ -2,12 +2,12 @@
 //!
 //! Execution strategy, in order of preference:
 //!
-//! 1. **MediaStore (Android only)** – the Java helper relocates the file with
+//! 1. **MediaStore (Android only)** - the Java helper relocates the file with
 //!    `ContentResolver.update(RELATIVE_PATH, DISPLAY_NAME)`. This is an atomic
 //!    re-index rather than a delete + create, so cloud-sync providers such as the
 //!    Xiaomi gallery never observe the file disappearing and therefore never
 //!    re-upload a second copy from the cloud.
-//! 2. **Plain file move** – used on desktop, for cross-volume moves, for
+//! 2. **Plain file move** - used on desktop, for cross-volume moves, for
 //!    directories outside the standard media trees, and for files that are not
 //!    indexed by MediaStore. `rename` first, then a stream copy that verifies the
 //!    byte length before the source is removed.
@@ -168,7 +168,7 @@ pub(crate) fn validate_picked_target(path: &str) -> PickedTarget {
 
 /// Compute a destination path that does not collide with an existing file.
 ///
-/// Tries `name.ext`, then `name (1).ext` … `name (999).ext`. Returns `None`
+/// Tries `name.ext`, then `name (1).ext` ... `name (999).ext`. Returns `None`
 /// when every candidate is taken.
 pub(crate) fn unique_target_path(dir: &Path, file_name: &str) -> Option<PathBuf> {
     let direct = dir.join(file_name);
@@ -269,8 +269,9 @@ pub(crate) fn parse_move_result(payload: &str) -> MoveOutcome {
     let failed = fields.next().and_then(|s| s.trim().parse::<usize>().ok()).unwrap_or(0);
     let skipped_same_dir = fields.next().and_then(|s| s.trim().parse::<usize>().ok()).unwrap_or(0);
     let cancelled = fields.next().and_then(|s| s.trim().parse::<usize>().ok()).unwrap_or(0) != 0;
-    // Older/partial payloads may omit the moved count; treat that as zero.
+    // Older/partial payloads may omit moved_count or fallback_count; treat as zero.
     let moved_count = fields.next().and_then(|s| s.trim().parse::<usize>().ok()).unwrap_or(0);
+    let fallback_moved = fields.next().and_then(|s| s.trim().parse::<usize>().ok()).unwrap_or(0);
 
     let rest: Vec<String> = parts.filter(|s| !s.is_empty()).map(ToString::to_string).collect();
     let moved_paths: Vec<String> = rest.iter().take(moved_count).cloned().collect();
@@ -280,6 +281,7 @@ pub(crate) fn parse_move_result(payload: &str) -> MoveOutcome {
         moved,
         failed,
         skipped_same_dir,
+        fallback_moved,
         cancelled,
         moved_paths,
         errors,
@@ -292,6 +294,8 @@ pub struct MoveOutcome {
     pub moved: usize,
     pub failed: usize,
     pub skipped_same_dir: usize,
+    /// Items that fell back from MediaStore to plain file move on Android.
+    pub fallback_moved: usize,
     pub cancelled: bool,
     /// Exact source paths that were relocated (used to prune the UI model).
     pub moved_paths: Vec<String>,
@@ -528,6 +532,7 @@ pub(crate) fn create_move_subfolder(win: &MainWindow) {
             state.set_move_last_target(SharedString::from(path));
             state.set_move_target_input(SharedString::default());
             state.set_move_status_text(SharedString::default());
+            persist_last_target(win);
         }
         Err(reason) => {
             let msg = match reason.as_str() {
@@ -574,9 +579,9 @@ fn run_move_batch(paths: Vec<String>, target: String, use_media_store: bool, tot
     {
         if use_media_store {
             // The Java layer performs the whole batch (MediaStore first, file layer
-            // second) and reports once through on_move_finished, so there is nothing
-            // to send here beyond a progress tick.
-            let _ = tx.send(MoveEvent::Progress(total, total));
+            // second) and reports once through on_move_finished. Keep progress at 0
+            // until completion so the overlay never falsely displays 100% up front.
+            let _ = tx.send(MoveEvent::Progress(0, total));
             crate::file_picker_android::move_to_folder(&paths, &target, true);
             return;
         }
@@ -607,7 +612,6 @@ pub(crate) fn move_batch_fs<F: FnMut(usize)>(paths: &[String], target: &str, mut
         let parent = src_path.parent().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
         if same_directory(&parent, target) {
             outcome.skipped_same_dir += 1;
-            outcome.errors.push(format!("{src}\n  already in the target directory"));
         } else {
             match move_path_fs(src_path, target_dir) {
                 Ok(dest) => {
@@ -850,6 +854,7 @@ mod tests {
         let outcome = move_batch_fs(&[src.to_string_lossy().to_string()], &target, |_| {});
         assert_eq!(outcome.moved, 0);
         assert_eq!(outcome.skipped_same_dir, 1);
+        assert!(outcome.errors.is_empty(), "skipped same-dir items must not be treated as errors");
         assert!(src.exists());
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -891,6 +896,17 @@ mod tests {
         assert_eq!(outcome.failed, 1);
         assert_eq!(outcome.moved_paths, vec![good.to_string_lossy().to_string()]);
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn parse_move_result_reads_fallback_moved_count() {
+        let payload = "3\u{1}0\u{1}1\u{1}0\u{1}3\u{1}2\u{2}/a.jpg\u{2}/b.jpg\u{2}/c.jpg".to_string();
+        let out = parse_move_result(&payload);
+        assert_eq!(out.moved, 3);
+        assert_eq!(out.skipped_same_dir, 1);
+        assert_eq!(out.fallback_moved, 2);
+        assert_eq!(out.moved_paths.len(), 3);
+        assert!(out.errors.is_empty());
     }
 
     #[test]

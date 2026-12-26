@@ -8,10 +8,10 @@ export global GeneralSettings {
     in-out property <bool>   use_dark_theme:              true;
 
     in-out property <int>    min_file_size_idx:    0;
-    in-out property <[string]> min_file_size_options: ["Brak", "1 KB", "8 KB", "64 KB", "1 MB"];
+    in-out property <[string]> min_file_size_options: ["None", "1 KB", "8 KB", "64 KB", "1 MB"];
 
     in-out property <int>    max_file_size_idx:    4;
-    in-out property <[string]> max_file_size_options: ["16 KB", "1 MB", "10 MB", "100 MB", "Bez limitu"];
+    in-out property <[string]> max_file_size_options: ["16 KB", "1 MB", "10 MB", "100 MB", "Unlimited"];
 
     in-out property <int>    language_idx:         0;
     in-out property <[string]> language_options:   ["English", "Polski (Polish)", "Français (French)", "Italiano (Italian)", "Русский (Russian)", "український (Ukrainian)", "한국어 (Korean)", "Česky (Czech)", "Deutsch (German)", "日本語 (Japanese)", "Português (Portuguese)", "Português Brasileiro (Brazilian Portuguese)", "简体中文 (Simplified Chinese)", "繁體中文 (Traditional Chinese)", "Español (Spanish)", "Norsk (Norwegian)", "Svenska (Swedish)", "العربية (Arabic)", "Български (Bulgarian)", "Ελληνικά (Greek)", "Nederlands (Dutch)", "Română (Romanian)", "Türkçe (Turkish)", "فارسی (Persian)", "हिंदी (Hindi)", "Bahasa Indonesia (Indonesian)", "Tiếng Việt (Vietnamese)"];
@@ -27,7 +27,7 @@ export global GeneralSettings {
 export global DuplicateSettings {
     in-out property <int>    check_method:         0;
     in-out property <string> check_method_value:   "hash";
-    in-out property <[string]> check_method_options: ["Hash", "Nazwa", "Rozm+Naz", "Rozmiar"];
+    in-out property <[string]> check_method_options: ["Hash", "Name", "Size+Name", "Size"];
 
     in-out property <int>    hash_type:            0;
     in-out property <string> hash_type_value:      "blake3";
@@ -130,14 +130,15 @@ export global AppState {
     in-out property <ActiveTool> last_scan_tool: ActiveTool.DuplicateFiles;
     in-out property <ScanState>  scan_state:  ScanState.Idle;
     in-out property <ProgressData> progress: { step_name: "", all_progress: 0, current_progress: 0, is_indeterminate: false };
-    in-out property <string>     status_message: "Gotowy / Ready";
+    in-out property <string>     status_message: "Ready";
     in-out property <bool>       show_included_dirs: false;
     in-out property <bool>       show_excluded_dirs: false;
     in-out property <bool>       bottom_sheet_open: false;
     in-out property <string>     bottom_sheet_title: "";
     in-out property <int>        selected_count: 0;
+    in-out property <string>     selected_size_text: "";
 
-    // ---- Quick jump to next selected ----
+    // ---- Quick jump to selected (bidirectional) ----
     in-out property <int>        jump_selected_idx:      -1;
     in-out property <int>        jump_gallery_group_idx: -1;
     in-out property <int>        jump_gallery_item_idx:  -1;
@@ -147,6 +148,7 @@ export global AppState {
     in-out property <length>     jump_scroll_x:          0px;
     in-out property <bool>       jump_highlight_active:  false;
     callback jump_to_next_selected(length, length);
+    callback jump_to_prev_selected(length, length);
     callback reset_jump_selected();
 
 
@@ -188,9 +190,12 @@ export global AppState {
     in-out property <string>                smart_select_secondary_value:      "name_shortest";
     in-out property <bool>                  smart_select_keep_at_least_one:    true;
     in-out property <bool>                  smart_select_keep_folder_no_dedup: false;
+    in-out property <bool>                  smart_select_draft_keep_one:       true;
+    in-out property <bool>                  smart_select_draft_keep_no_dedup:  false;
     in-out property <int>                   smart_select_preview_count:        0;
     in-out property <int>                   smart_select_preview_groups:       0;
     callback open_smart_select();
+    callback cancel_smart_select();
     callback smart_select_cycle_folder(int);
     callback smart_select_reset_folders();
     callback smart_select_cycle_extension(int);
@@ -318,6 +323,7 @@ export global AppState {
 
     in-out property <bool>                confirm_popup_visible: false;
     in-out property <string>             confirm_popup_message: "";
+    in-out property <string>             confirm_popup_warning: "";
     in-out property <ConfirmPopupAction> confirm_popup_action:  ConfirmPopupAction.None;
     callback confirm_popup_ok();
     callback confirm_popup_cancel();

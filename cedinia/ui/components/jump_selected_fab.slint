@@ -3,78 +3,118 @@ import { CediniaColors } from "../globals/colors.slint";
 import { AppState } from "../globals/app_state.slint";
 import { Translations } from "../globals/translations.slint";
 
-// Compact floating pill at bottom-left for jumping to the next checked item.
-// Placed away from the narrow 52px top action bar so mobile widths never overflow.
+// Compact two-segment floating pill at bottom-left for jumping backward/forward
+// across checked items. Placed away from the narrow 52px top action bar.
 export component JumpSelectedFab inherits Rectangle {
-    in property <length> max_w: 216px;
-    callback clicked();
+    in property <length> max_w: 240px;
+    callback prev_clicked();
+    callback next_clicked();
 
     height: 44px;
     width: min(root.max_w, content_hl.preferred-width);
     border-radius: 22px;
-    background: ta.pressed
-        ? CediniaColors.accent_muted
-        : CediniaColors.bg_elevated;
+    background: CediniaColors.bg_elevated;
     border-width: 1.5px;
     border-color: CediniaColors.accent;
     drop-shadow-blur: 10px;
     drop-shadow-color: CediniaColors.shadow_md;
     clip: true;
-    animate background { duration: 100ms; }
-
-    ta := TouchArea {
-        clicked => { root.clicked(); }
-    }
 
     content_hl := HorizontalLayout {
-        padding-left: 12px;
-        padding-right: 10px;
-        spacing: 6px;
-        alignment: LayoutAlignment.center;
+        spacing: 0px;
 
-        VerticalLayout {
-            alignment: LayoutAlignment.center;
+        // Previous checked item button
+        Rectangle {
+            width: 38px;
+            background: prev_ta.pressed ? CediniaColors.accent_muted : transparent;
+            animate background { duration: 100ms; }
+
+            prev_ta := TouchArea {
+                clicked => { root.prev_clicked(); }
+            }
+
             Path {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
                 width: 14px;
                 height: 14px;
                 viewbox-x: 0;
                 viewbox-y: 0;
                 viewbox-width: 14;
                 viewbox-height: 14;
-                commands: "M 7 2 L 7 12 M 3 8 L 7 12 L 11 8";
+                commands: "M 7 12 L 7 2 M 3 6 L 7 2 L 11 6";
                 stroke: CediniaColors.accent_light;
                 stroke-width: 2px;
                 fill: transparent;
             }
         }
 
-        Text {
-            text: Translations.jump_selected_text;
-            color: CediniaColors.text_primary;
-            font-size: Fonts.body_lg;
-            font-weight: Fonts.semibold;
-            vertical-alignment: TextVerticalAlignment.center;
-            wrap: no-wrap;
-            overflow: TextOverflow.elide;
+        // Hairline separator
+        Rectangle {
+            width: 1px;
+            background: CediniaColors.divider;
         }
 
-        VerticalLayout {
-            alignment: LayoutAlignment.center;
-            Rectangle {
-                height: 22px;
-                width: count_txt.preferred-width + 12px;
-                border-radius: 11px;
-                background: CediniaColors.accent;
+        // Next checked item segment (label + badge)
+        Rectangle {
+            background: next_ta.pressed ? CediniaColors.accent_muted : transparent;
+            animate background { duration: 100ms; }
 
-                count_txt := Text {
-                    text: AppState.jump_selected_pos > 0
-                        ? (AppState.jump_selected_pos + "/" + AppState.selected_count)
-                        : ("" + AppState.selected_count);
-                    color: CediniaColors.fg_on_accent;
-                    font-size: Fonts.caption;
-                    font-weight: Fonts.bold;
-                    horizontal-alignment: TextHorizontalAlignment.center;
+            next_ta := TouchArea {
+                clicked => { root.next_clicked(); }
+            }
+
+            next_hl := HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                spacing: 6px;
+                alignment: LayoutAlignment.center;
+
+                VerticalLayout {
+                    alignment: LayoutAlignment.center;
+                    Path {
+                        width: 14px;
+                        height: 14px;
+                        viewbox-x: 0;
+                        viewbox-y: 0;
+                        viewbox-width: 14;
+                        viewbox-height: 14;
+                        commands: "M 7 2 L 7 12 M 3 8 L 7 12 L 11 8";
+                        stroke: CediniaColors.accent_light;
+                        stroke-width: 2px;
+                        fill: transparent;
+                    }
+                }
+
+                Text {
+                    text: Translations.jump_selected_text;
+                    color: CediniaColors.text_primary;
+                    font-size: Fonts.body_lg;
+                    font-weight: Fonts.semibold;
                     vertical-alignment: TextVerticalAlignment.center;
+                    wrap: no-wrap;
+                    overflow: TextOverflow.elide;
+                }
+
+                VerticalLayout {
+                    alignment: LayoutAlignment.center;
+                    Rectangle {
+                        height: 22px;
+                        width: count_txt.preferred-width + 12px;
+                        border-radius: 11px;
+                        background: CediniaColors.accent;
+
+                        count_txt := Text {
+                            text: AppState.jump_selected_pos > 0
+                                ? (AppState.jump_selected_pos + "/" + AppState.selected_count)
+                                : ("" + AppState.selected_count);
+                            color: CediniaColors.fg_on_accent;
+                            font-size: Fonts.caption;
+                            font-weight: Fonts.bold;
+                            horizontal-alignment: TextHorizontalAlignment.center;
+                            vertical-alignment: TextVerticalAlignment.center;
+                        }
+                    }
                 }
             }
         }

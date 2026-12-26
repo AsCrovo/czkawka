@@ -10,8 +10,8 @@ use czkawka_core::tools::big_file::SearchMode;
 use czkawka_core::tools::similar_images::{GeometricInvariance, SimilarityPreset};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
-use crate::model::count_checked;
-use crate::scan_runner::{CommonFilters, ScanRequest};
+use crate::model::update_selected_summary;
+use crate::scan_runner::{CommonFilters, ScanCommand, ScanRequest};
 use crate::settings::gui_settings_values::{AudioPresetParams, StringComboBoxItems};
 use crate::{
     ActiveTool, AppState, BadNamesSettings, BigFilesSettings, BrokenFilesSettings, DiskUsageSettings, DuplicateSettings, FileEntry, GeneralSettings, MainWindow, SameMusicSettings,
@@ -21,7 +21,7 @@ use crate::{
 pub(crate) fn wire_scan(
     window: &MainWindow,
     stop_flag: Arc<AtomicBool>,
-    scan_tx: Rc<Sender<ScanRequest>>,
+    scan_tx: Rc<Sender<ScanCommand>>,
     included_dirs: Rc<std::cell::RefCell<Vec<PathBuf>>>,
     excluded_dirs: Rc<std::cell::RefCell<Vec<PathBuf>>>,
     referenced_dirs: Rc<std::cell::RefCell<Vec<PathBuf>>>,
@@ -37,7 +37,7 @@ pub(crate) fn wire_scan(
         let scan_gen2 = scan_gen;
         window.global::<AppState>().on_scan_requested(move || {
             let win = weak.upgrade().expect("MainWindow dropped in on_scan_requested");
-            scan_gen2.fetch_add(1, Ordering::SeqCst);
+            let new_scan_id = scan_gen2.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
             win.global::<AppState>().set_scan_state(ScanState::Scanning);
             win.global::<AppState>().set_status_message(SharedString::from(flc!("scanning_fallback")));
             stop.store(false, Ordering::Relaxed);
@@ -47,7 +47,7 @@ pub(crate) fn wire_scan(
             let tool = win.global::<AppState>().get_active_tool();
             clear_tool_results(&win, tool);
             let req = build_scan_request(&win, tool, dirs, excluded, refs);
-            let _ = tx.send(req);
+            let _ = tx.send(ScanCommand::Start { scan_id: new_scan_id, request: req });
         });
     }
     {
@@ -57,7 +57,7 @@ pub(crate) fn wire_scan(
         window.global::<AppState>().on_stop_requested(move || {
             let win = weak.upgrade().expect("MainWindow dropped in on_stop_requested");
             stop.store(true, Ordering::Relaxed);
-            let _ = tx.send(ScanRequest::Stop);
+            let _ = tx.send(ScanCommand::Stop);
             win.global::<AppState>().set_scan_state(ScanState::Stopping);
         });
     }
@@ -69,12 +69,12 @@ pub(crate) fn wire_scan(
             match tool {
                 ActiveTool::Home | ActiveTool::DiskUsage | ActiveTool::Directories | ActiveTool::Settings => {
                     win.global::<AppState>().set_selected_count(0);
+                    win.global::<AppState>().set_selected_size_text(SharedString::default());
                     crate::jump_selected::reset_jump_state(&win);
                 }
                 _ => {
                     let model = super::selection::get_model_for_tool(&win, tool);
-                    let count = count_checked(&model);
-                    win.global::<AppState>().set_selected_count(count);
+                    update_selected_summary(&win, &model);
                     crate::jump_selected::reset_jump_state(&win);
                     win.global::<AppState>().set_status_message(SharedString::default());
                 }
@@ -92,6 +92,7 @@ fn clear_tool_results(win: &MainWindow, tool: ActiveTool) {
         ActiveTool::DuplicateFiles => win.set_duplicate_files_model(empty_entries()),
         ActiveTool::EmptyFolders => win.set_empty_folder_model(empty_entries()),
         ActiveTool::SimilarImages => {
+            crate::app::invalidate_thumbnails();
             win.set_similar_images_model(empty_entries());
             win.set_similar_images_groups(ModelRc::new(VecModel::<SimilarGroupCard>::from(Vec::new())));
         }
@@ -108,6 +109,7 @@ fn clear_tool_results(win: &MainWindow, tool: ActiveTool) {
         ActiveTool::Home | ActiveTool::Directories | ActiveTool::Settings => {}
     }
     win.global::<AppState>().set_selected_count(0);
+    win.global::<AppState>().set_selected_size_text(SharedString::default());
     crate::jump_selected::reset_jump_state(win);
 }
 

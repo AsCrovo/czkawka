@@ -73,10 +73,28 @@ fn next_open_gen() -> (Arc<AtomicU64>, u64) {
     })
 }
 
+#[derive(Clone)]
 struct RawPixels {
     data: Vec<u8>,
     width: u32,
     height: u32,
+}
+
+thread_local! {
+    static CACHED_LEFT: RefCell<Option<(String, RawPixels)>> = const { RefCell::new(None) };
+    static CACHED_RIGHT: RefCell<Option<(String, RawPixels)>> = const { RefCell::new(None) };
+}
+
+fn cache_left_pixels(path: String, pixels: RawPixels) {
+    CACHED_LEFT.with(|c| *c.borrow_mut() = Some((path, pixels)));
+}
+
+fn cache_right_pixels(path: String, pixels: RawPixels) {
+    CACHED_RIGHT.with(|c| *c.borrow_mut() = Some((path, pixels)));
+}
+
+fn get_cached(cache: &'static std::thread::LocalKey<RefCell<Option<(String, RawPixels)>>>, path: &str) -> Option<RawPixels> {
+    cache.with(|c| c.borrow().as_ref().filter(|(p, _)| p == path).map(|(_, px)| px.clone()))
 }
 
 impl RawPixels {
@@ -119,31 +137,35 @@ fn load_raw_image(path: &str, max_w: u32, max_h: u32) -> Option<RawPixels> {
     }
 }
 
-fn compute_diff_image(left_path: &str, right_path: &str) -> Option<RawPixels> {
-    let left = load_raw_image(left_path, 1200, 900)?;
-    let right = load_raw_image(right_path, 1200, 900)?;
-
+fn compute_diff_pixels(left: &RawPixels, right: &RawPixels) -> Option<RawPixels> {
     let (w, h) = (left.width, left.height);
 
-    let right_data: Vec<u8> = if (right.width, right.height) != (w, h) {
-        let right_buf = image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(right.width, right.height, right.data)?;
-        let resized = imageops::resize(&right_buf, w, h, imageops::FilterType::Lanczos3);
-        resized.into_raw()
+    let right_data: std::borrow::Cow<'_, [u8]> = if (right.width, right.height) != (w, h) {
+        let right_buf = image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(right.width, right.height, right.data.clone())?;
+        let resized = imageops::resize(&right_buf, w, h, imageops::FilterType::Triangle);
+        std::borrow::Cow::Owned(resized.into_raw())
     } else {
-        right.data
+        std::borrow::Cow::Borrowed(&right.data)
     };
 
+    // Fast integer RGB RMS difference mapped to [0, 255].
     let mut out: Vec<u8> = Vec::with_capacity((w * h * 4) as usize);
     for (lp, rp) in left.data.as_chunks::<4>().0.iter().zip(right_data.as_chunks::<4>().0.iter()) {
-        let dr = (lp[0] as f32 - rp[0] as f32).powi(2);
-        let dg = (lp[1] as f32 - rp[1] as f32).powi(2);
-        let db = (lp[2] as f32 - rp[2] as f32).powi(2);
-        let val = ((dr + dg + db) / (3.0 * 255.0_f32 * 255.0_f32)).sqrt() * 255.0;
-        let val = val.clamp(0.0, 255.0) as u8;
+        let dr = lp[0] as i32 - rp[0] as i32;
+        let dg = lp[1] as i32 - rp[1] as i32;
+        let db = lp[2] as i32 - rp[2] as i32;
+        let mean_sq = ((dr * dr + dg * dg + db * db) / 3) as u32;
+        let val = mean_sq.isqrt().min(255) as u8;
         out.extend_from_slice(&[val, val, val, 255]);
     }
 
     Some(RawPixels { data: out, width: w, height: h })
+}
+
+fn compute_diff_image(left_path: &str, right_path: &str, left_cached: Option<RawPixels>, right_cached: Option<RawPixels>) -> Option<RawPixels> {
+    let left = left_cached.or_else(|| load_raw_image(left_path, 1200, 900))?;
+    let right = right_cached.or_else(|| load_raw_image(right_path, 1200, 900))?;
+    compute_diff_pixels(&left, &right)
 }
 
 pub fn wire_compare(app: &MainWindow) {
@@ -194,11 +216,13 @@ fn wire_compare_set_left(app: &MainWindow) {
             if gen_counter.load(Ordering::Relaxed) != gen_val {
                 return;
             }
+            let path_for_cache = path.clone();
             weak2
                 .upgrade_in_event_loop(move |app| {
                     if gen_counter.load(Ordering::Relaxed) == gen_val
                         && let Some(raw) = raw
                     {
+                        cache_left_pixels(path_for_cache, raw.clone());
                         app.global::<AppState>().set_compare_left_image(raw.into_slint_image());
                     }
                 })
@@ -235,11 +259,13 @@ fn wire_compare_set_right(app: &MainWindow) {
             if gen_counter.load(Ordering::Relaxed) != gen_val {
                 return;
             }
+            let path_for_cache = path.clone();
             weak2
                 .upgrade_in_event_loop(move |app| {
                     if gen_counter.load(Ordering::Relaxed) == gen_val
                         && let Some(raw) = raw
                     {
+                        cache_right_pixels(path_for_cache, raw.clone());
                         app.global::<AppState>().set_compare_right_image(raw.into_slint_image());
                     }
                 })
@@ -263,6 +289,9 @@ fn wire_compare_toggle_checkbox(app: &MainWindow) {
         let item = images_model
             .row_data(cidx)
             .unwrap_or_else(|| panic!("wire_compare_toggle_checkbox: invalid compare_idx {cidx}"));
+        if item.is_reference {
+            return;
+        }
         let new_checked = !item.checked;
         let flat_idx = item.flat_idx as usize;
         let group_idx = item.group_idx as usize;
@@ -293,6 +322,7 @@ fn wire_compare_toggle_checkbox(app: &MainWindow) {
         let cur = state.get_selected_count() as i64 + delta;
         let new_count = cur.max(0) as i32;
         state.set_selected_count(new_count);
+        crate::model::update_selected_summary(&app, &flat_model);
         crate::jump_selected::invalidate_jump_position(&app, new_count);
     });
 }
@@ -332,6 +362,10 @@ fn wire_compare_swap(app: &MainWindow) {
         let ri = state.get_compare_right_idx();
         let li_img = state.get_compare_left_image();
         let ri_img = state.get_compare_right_image();
+        let old_left = CACHED_LEFT.with(|c| c.borrow_mut().take());
+        let old_right = CACHED_RIGHT.with(|c| c.borrow_mut().take());
+        CACHED_LEFT.with(|c| *c.borrow_mut() = old_right);
+        CACHED_RIGHT.with(|c| *c.borrow_mut() = old_left);
         state.set_compare_left_idx(ri);
         state.set_compare_right_idx(li);
         state.set_compare_left_image(ri_img);
@@ -364,12 +398,16 @@ fn wire_compare_compute_diff(app: &MainWindow) {
             return;
         }
 
+        // Snapshot cached decoded buffers on the UI thread before spawning the worker.
+        let left_cached = get_cached(&CACHED_LEFT, &left_path);
+        let right_cached = get_cached(&CACHED_RIGHT, &right_path);
+
         state.set_compare_diff_image(slint::Image::default());
         let (gen_counter, gen_val) = next_diff_gen();
         let weak2 = weak.clone();
 
         thread::spawn(move || {
-            let diff = compute_diff_image(&left_path, &right_path);
+            let diff = compute_diff_image(&left_path, &right_path, left_cached, right_cached);
             if gen_counter.load(Ordering::Relaxed) != gen_val {
                 return;
             }
@@ -422,6 +460,7 @@ fn open_group(app: &MainWindow, group_idx: usize) {
             dims: get_str(crate::common::StrDataSimilarImages::DimsDisplay as usize),
             modified: get_str(crate::common::STR_IDX_MODIFIED),
             checked: live_checked,
+            is_reference: item.is_reference,
             thumbnail: item.thumbnail.clone(),
             flat_idx: item.flat_idx,
             group_idx: group_idx as i32,
@@ -472,6 +511,8 @@ fn open_group(app: &MainWindow, group_idx: usize) {
             return;
         }
 
+        let left_path_cache = left_path.clone();
+        let right_path_cache = right_path.clone();
         weak.upgrade_in_event_loop(move |app| {
             // Stale: a newer open_group call superseded this one; discard results.
             if open_gen_counter.load(Ordering::Relaxed) != open_gen_val {
@@ -479,9 +520,11 @@ fn open_group(app: &MainWindow, group_idx: usize) {
             }
             let state = app.global::<AppState>();
             if let Some(raw) = left_full {
+                cache_left_pixels(left_path_cache, raw.clone());
                 state.set_compare_left_image(raw.into_slint_image());
             }
             if let Some(raw) = right_full {
+                cache_right_pixels(right_path_cache, raw.clone());
                 state.set_compare_right_image(raw.into_slint_image());
             }
             state.set_compare_loading(false);
@@ -504,4 +547,27 @@ fn update_compare_checked(images_model: &ModelRc<CompareImageData>, compare_idx:
         .unwrap_or_else(|| panic!("update_compare_checked: compare_idx={compare_idx} out of bounds (row_count={})", images_model.row_count()));
     item.checked = new_checked;
     images_model.set_row_data(compare_idx, item);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compute_diff_pixels_zero_for_identical_and_max_for_black_white() {
+        let black = RawPixels {
+            data: vec![0, 0, 0, 255, 0, 0, 0, 255],
+            width: 2,
+            height: 1,
+        };
+        let white = RawPixels {
+            data: vec![255, 255, 255, 255, 255, 255, 255, 255],
+            width: 2,
+            height: 1,
+        };
+        let zero = compute_diff_pixels(&black, &black).unwrap();
+        assert_eq!(zero.data, vec![0, 0, 0, 255, 0, 0, 0, 255]);
+        let max_d = compute_diff_pixels(&black, &white).unwrap();
+        assert_eq!(max_d.data, vec![255, 255, 255, 255, 255, 255, 255, 255]);
+    }
 }

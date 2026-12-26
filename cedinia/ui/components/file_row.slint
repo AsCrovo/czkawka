@@ -48,7 +48,7 @@ export component FileRow {
         background: root.is_header
             ? CediniaColors.row_header
             : root.is_reference
-                ? CediniaColors.row_header.brighter(0.35)
+                ? CediniaColors.row_reference
                 : root.is_focused
                     ? CediniaColors.accent_muted
                     : root.checked
@@ -163,6 +163,12 @@ export component FileRow {
                     background: root.checked ? CediniaColors.accent : transparent;
                     vertical-stretch: 0.0;
                     animate background { duration: 80ms; }
+                    if root.checked : Image {
+                        source: @image-url("../../icons/cedinia_check.svg");
+                        colorize: CediniaColors.fg_on_accent;
+                        width: 14px;
+                        height: 14px;
+                    }
                 }
                 if root.is_reference : Text {
                     text: "R";
@@ -194,6 +200,7 @@ export component FileRow {
                     color: CediniaColors.text_secondary;
                     font-size: Fonts.caption;
                     wrap: word-wrap;
+                    overflow: elide;
                 }
 
                 if root.extra_as_line2 && root.path != "" : Text {
@@ -212,11 +219,12 @@ export component FileRow {
                     wrap: no-wrap;
                 }
 
-                if root.extra_as_line2 && root.val_str[FileEntryIdx.extra_idx] != "" : Text {
+                if root.extra_as_line2 && root.val_str.length > FileEntryIdx.extra_idx && root.val_str[FileEntryIdx.extra_idx] != "" : Text {
                     text: root.val_str[FileEntryIdx.extra_idx];
                     color: CediniaColors.text_disabled;
                     font-size: Fonts.caption;
                     wrap: word-wrap;
+                    overflow: elide;
                 }
             }
 

@@ -11,8 +11,14 @@ use crate::callbacks::selection_ops::{
 };
 use crate::callbacks::smart_select::{FolderMode, SmartItem, SmartSelectPlan, SmartSelectRule, Tiebreaker, evaluate_smart_select, extract_extensions, extract_folders};
 use crate::file_actions::{DeleteEvent, delete_path, execute_clean_exif_selected, execute_delete_selected, execute_rename_bad_names, execute_rename_selected};
-use crate::model::{count_checked, toggle_row};
+use crate::model::{count_checked, sum_checked_bytes, toggle_row, update_selected_summary};
 use crate::{ActiveTool, AppState, ConfirmPopupAction, FileEntry, MainWindow, SimilarGroupCard, SimilarImageItem, SmartExtensionEntry, SmartFolderEntry};
+
+thread_local! {
+    /// Cached snapshot of the active tool's `SmartItem` rows while the Smart Selection
+    /// sheet is open, avoiding repeated full `ModelRc<FileEntry>` copies on every tap.
+    static SMART_CACHE: std::cell::RefCell<Option<(ActiveTool, Vec<SmartItem>)>> = const { std::cell::RefCell::new(None) };
+}
 
 macro_rules! wire_select {
     ($window:expr, $setter:ident, $action:expr) => {{
@@ -24,16 +30,36 @@ macro_rules! wire_select {
             let action = $action;
             action(&model);
             sync_gallery_if_similar(&win, tool);
-            win.global::<AppState>().set_selected_count(count_checked(&model));
+            update_selected_summary(&win, &model);
             crate::jump_selected::reset_jump_state(&win);
         });
     }};
 }
 
+fn count_unsafe_groups_in_model(model: &ModelRc<FileEntry>) -> i32 {
+    let items: Vec<FileEntry> = model.iter().collect();
+    let mut unsafe_groups = 0i32;
+    let mut i = 0;
+    while i < items.len() {
+        if items[i].is_header {
+            let group_end = items[i + 1..].iter().position(|e| e.is_header).map_or(items.len(), |p| i + 1 + p);
+            let slice = &items[i + 1..group_end];
+            let has_ref = slice.iter().any(|e| e.is_reference);
+            let non_ref: Vec<&FileEntry> = slice.iter().filter(|e| !e.is_header && !e.is_reference).collect();
+            if !has_ref && !non_ref.is_empty() && non_ref.iter().all(|e| e.checked) {
+                unsafe_groups += 1;
+            }
+            i = group_end;
+            continue;
+        }
+        i += 1;
+    }
+    unsafe_groups
+}
+
 pub(crate) fn wire_selection(window: &MainWindow, delete_tx: std::sync::mpsc::Sender<DeleteEvent>, delete_stop: Rc<std::cell::RefCell<Arc<AtomicBool>>>) {
     {
         let weak = window.as_weak();
-        let tx = delete_tx.clone();
         window.global::<AppState>().on_clean_exif_selected(move || {
             let win = weak.upgrade().expect("MainWindow dropped in on_clean_exif_selected");
             let model = win.get_exif_remover_model();
@@ -43,14 +69,13 @@ pub(crate) fn wire_selection(window: &MainWindow, delete_tx: std::sync::mpsc::Se
             }
             let state = win.global::<AppState>();
             state.set_confirm_popup_message(slint::SharedString::from(crate::flc!("confirm_clean_exif", n = n)));
+            state.set_confirm_popup_warning(SharedString::default());
             state.set_confirm_popup_action(ConfirmPopupAction::CleanExif);
             state.set_confirm_popup_visible(true);
-            let _ = tx.clone();
         });
     }
     {
         let weak = window.as_weak();
-        let tx = delete_tx.clone();
         window.global::<AppState>().on_delete_selected(move || {
             let win = weak.upgrade().expect("MainWindow dropped in on_delete_selected");
             let tool = win.global::<AppState>().get_active_tool();
@@ -59,11 +84,27 @@ pub(crate) fn wire_selection(window: &MainWindow, delete_tx: std::sync::mpsc::Se
             if n == 0 {
                 return;
             }
+            let bytes = sum_checked_bytes(&model);
+            let mut msg = crate::flc!("confirm_delete_items", n = n);
+            if bytes > 0 {
+                let size_str = humansize::format_size(bytes, humansize::BINARY);
+                msg.push_str(&format!("\n({size_str})"));
+            }
+            let warn = if is_grouped_tool(tool) {
+                let unsafe_groups = count_unsafe_groups_in_model(&model);
+                if unsafe_groups > 0 {
+                    SharedString::from(crate::flc!("gallery_confirm_delete_warning", unsafe_groups = unsafe_groups))
+                } else {
+                    SharedString::default()
+                }
+            } else {
+                SharedString::default()
+            };
             let state = win.global::<AppState>();
-            state.set_confirm_popup_message(slint::SharedString::from(crate::flc!("confirm_delete_items", n = n)));
+            state.set_confirm_popup_message(SharedString::from(msg));
+            state.set_confirm_popup_warning(warn);
             state.set_confirm_popup_action(ConfirmPopupAction::Delete);
             state.set_confirm_popup_visible(true);
-            let _ = tx.clone();
         });
     }
     wire_select!(window, on_select_all, |m: &ModelRc<FileEntry>| set_all_checked(m, true));
@@ -99,8 +140,8 @@ pub(crate) fn wire_selection(window: &MainWindow, delete_tx: std::sync::mpsc::Se
             if tool == ActiveTool::SimilarImages {
                 sync_gallery_checked_from_flat(&win);
             }
-            let count = count_checked(&model);
-            win.global::<AppState>().set_selected_count(count);
+            update_selected_summary(&win, &model);
+            let count = win.global::<AppState>().get_selected_count();
             crate::jump_selected::invalidate_jump_position(&win, count);
         });
     }
@@ -116,17 +157,24 @@ pub(crate) fn wire_selection(window: &MainWindow, delete_tx: std::sync::mpsc::Se
 
             for group in &groups {
                 let items: Vec<SimilarImageItem> = group.items.iter().collect::<Vec<_>>();
-                let checked = items.iter().filter(|it| it.checked).count();
+                let has_ref = items.iter().any(|it| it.is_reference);
+                let checked = items.iter().filter(|it| it.checked && !it.is_reference).count();
                 if checked > 0 {
                     total_groups += 1;
                     total_images += checked as i32;
-                    if checked == items.len() {
+                    let non_ref_len = items.iter().filter(|it| !it.is_reference).count();
+                    if !has_ref && checked == non_ref_len {
                         unsafe_groups += 1;
                     }
                 }
             }
 
-            let msg = slint::SharedString::from(crate::flc!("gallery_confirm_delete_msg", total_images = total_images, total_groups = total_groups));
+            let bytes = sum_checked_bytes(&win.get_similar_images_model());
+            let mut msg_str = crate::flc!("gallery_confirm_delete_msg", total_images = total_images, total_groups = total_groups);
+            if bytes > 0 {
+                msg_str.push_str(&format!("\n({})", humansize::format_size(bytes, humansize::BINARY)));
+            }
+            let msg = slint::SharedString::from(msg_str);
             let warn = if unsafe_groups > 0 {
                 slint::SharedString::from(crate::flc!("gallery_confirm_delete_warning", unsafe_groups = unsafe_groups))
             } else {
@@ -152,7 +200,7 @@ pub(crate) fn wire_selection(window: &MainWindow, delete_tx: std::sync::mpsc::Se
                 .flat_map(|g: SimilarGroupCard| {
                     g.items
                         .iter()
-                        .filter(|it: &SimilarImageItem| it.checked)
+                        .filter(|it: &SimilarImageItem| it.checked && !it.is_reference)
                         .map(|it: SimilarImageItem| it.full_path.to_string())
                         .collect::<Vec<_>>()
                 })
@@ -194,13 +242,13 @@ pub(crate) fn wire_selection(window: &MainWindow, delete_tx: std::sync::mpsc::Se
         });
     }
     {
+        let stop_req = Rc::clone(&delete_stop);
         window.global::<AppState>().on_delete_stop_requested(move || {
-            delete_stop.borrow().store(true, Ordering::Relaxed);
+            stop_req.borrow().store(true, Ordering::Relaxed);
         });
     }
     {
         let weak = window.as_weak();
-        let tx = delete_tx.clone();
         window.global::<AppState>().on_rename_selected(move || {
             let win = weak.upgrade().expect("MainWindow dropped in on_rename_selected");
             let tool = win.global::<AppState>().get_active_tool();
@@ -211,6 +259,7 @@ pub(crate) fn wire_selection(window: &MainWindow, delete_tx: std::sync::mpsc::Se
             }
             let state = win.global::<AppState>();
             state.set_confirm_popup_message(slint::SharedString::from(crate::flc!("confirm_rename_items", n = n)));
+            state.set_confirm_popup_warning(SharedString::default());
             let action = if tool == ActiveTool::BadNames {
                 ConfirmPopupAction::RenameBadNames
             } else {
@@ -218,18 +267,22 @@ pub(crate) fn wire_selection(window: &MainWindow, delete_tx: std::sync::mpsc::Se
             };
             state.set_confirm_popup_action(action);
             state.set_confirm_popup_visible(true);
-            let _ = tx.clone();
         });
     }
     {
         let weak = window.as_weak();
         let tx_confirm = delete_tx;
+        let stop_confirm = delete_stop;
         window.global::<AppState>().on_confirm_popup_ok(move || {
             let win = weak.upgrade().expect("MainWindow dropped in on_confirm_popup_ok");
             let action = win.global::<AppState>().get_confirm_popup_action();
             win.global::<AppState>().set_confirm_popup_visible(false);
             match action {
-                ConfirmPopupAction::Delete => execute_delete_selected(&win, tx_confirm.clone()),
+                ConfirmPopupAction::Delete => {
+                    let new_stop = Arc::new(AtomicBool::new(false));
+                    *stop_confirm.borrow_mut() = new_stop.clone();
+                    execute_delete_selected(&win, tx_confirm.clone(), new_stop);
+                }
                 ConfirmPopupAction::Rename => execute_rename_selected(&win, tx_confirm.clone()),
                 ConfirmPopupAction::RenameBadNames => execute_rename_bad_names(&win, tx_confirm.clone()),
                 ConfirmPopupAction::CleanExif => execute_clean_exif_selected(&win, tx_confirm.clone()),
@@ -346,24 +399,40 @@ fn current_smart_rule(win: &MainWindow, has_resolution: bool) -> SmartSelectRule
         folder_modes,
         extension_modes,
         tiebreakers,
-        keep_at_least_one: state.get_smart_select_keep_at_least_one(),
-        keep_folder_no_dedup: state.get_smart_select_keep_folder_no_dedup(),
+        // Use draft flags while the sheet is open so Cancel cleanly discards edits.
+        keep_at_least_one: state.get_smart_select_draft_keep_one(),
+        keep_folder_no_dedup: state.get_smart_select_draft_keep_no_dedup(),
     }
 }
 
-fn compute_and_update_preview(win: &MainWindow) -> Option<(ModelRc<FileEntry>, ActiveTool, SmartSelectPlan)> {
+fn with_cached_smart_items<R>(win: &MainWindow, tool: ActiveTool, f: impl FnOnce(&[SmartItem], bool) -> R) -> R {
+    let has_resolution = tool == ActiveTool::SimilarImages;
+    let cached = SMART_CACHE.with(|cell| {
+        let guard = cell.borrow();
+        guard.as_ref().filter(|(t, _)| *t == tool).map(|(_, items)| items.clone())
+    });
+    if let Some(items) = cached {
+        f(&items, has_resolution)
+    } else {
+        let (_model, items, has_res) = build_smart_items(win, tool);
+        f(&items, has_res)
+    }
+}
+
+fn compute_and_update_preview(win: &MainWindow) -> Option<(ActiveTool, SmartSelectPlan)> {
     let tool = win.global::<AppState>().get_active_tool();
     if !is_grouped_tool(tool) {
         return None;
     }
-    let (model, items, has_resolution) = build_smart_items(win, tool);
-    let rule = current_smart_rule(win, has_resolution);
-    let plan = evaluate_smart_select(&items, &rule);
+    let plan = with_cached_smart_items(win, tool, |items, has_resolution| {
+        let rule = current_smart_rule(win, has_resolution);
+        evaluate_smart_select(items, &rule)
+    });
 
     let state = win.global::<AppState>();
     state.set_smart_select_preview_count(plan.selected_count as i32);
     state.set_smart_select_preview_groups(plan.affected_groups as i32);
-    Some((model, tool, plan))
+    Some((tool, plan))
 }
 
 fn wire_smart_select(window: &MainWindow) {
@@ -398,6 +467,8 @@ fn wire_smart_select(window: &MainWindow) {
                 })
                 .collect();
 
+            SMART_CACHE.with(|cell| *cell.borrow_mut() = Some((tool, items)));
+
             let opts = Tiebreaker::options_for(has_resolution);
             let primary_labels: Vec<SharedString> = opts.iter().map(|&tb| SharedString::from(tiebreaker_label(tb))).collect();
             let mut secondary_labels: Vec<SharedString> = Vec::with_capacity(opts.len() + 1);
@@ -412,6 +483,8 @@ fn wire_smart_select(window: &MainWindow) {
             );
 
             state.set_smart_select_has_resolution(has_resolution);
+            state.set_smart_select_draft_keep_one(state.get_smart_select_keep_at_least_one());
+            state.set_smart_select_draft_keep_no_dedup(state.get_smart_select_keep_folder_no_dedup());
             state.set_smart_select_folders(ModelRc::new(VecModel::from(folders)));
             state.set_smart_select_extensions(ModelRc::new(VecModel::from(extensions)));
             state.set_smart_select_primary_options(ModelRc::new(VecModel::from(primary_labels)));
@@ -421,6 +494,18 @@ fn wire_smart_select(window: &MainWindow) {
             sync_extension_panel_visibility(&win, has_resolution);
             let _ = compute_and_update_preview(&win);
             state.set_smart_select_visible(true);
+        });
+    }
+    {
+        let weak = window.as_weak();
+        window.global::<AppState>().on_cancel_smart_select(move || {
+            let win = weak.upgrade().expect("MainWindow dropped in on_cancel_smart_select");
+            SMART_CACHE.with(|cell| *cell.borrow_mut() = None);
+            let state = win.global::<AppState>();
+            // Roll back draft switches so Cancel never alters saved preferences.
+            state.set_smart_select_draft_keep_one(state.get_smart_select_keep_at_least_one());
+            state.set_smart_select_draft_keep_no_dedup(state.get_smart_select_keep_folder_no_dedup());
+            state.set_smart_select_visible(false);
         });
     }
     {
@@ -492,7 +577,8 @@ fn wire_smart_select(window: &MainWindow) {
         let weak = window.as_weak();
         window.global::<AppState>().on_apply_smart_select(move || {
             let win = weak.upgrade().expect("MainWindow dropped in on_apply_smart_select");
-            if let Some((model, tool, plan)) = compute_and_update_preview(&win) {
+            if let Some((tool, plan)) = compute_and_update_preview(&win) {
+                let model = get_model_for_tool(&win, tool);
                 let vm = vm_of(&model);
                 let mut entries: Vec<FileEntry> = vm.iter().collect();
                 for (entry, target_checked) in entries.iter_mut().zip(plan.checked.into_iter()) {
@@ -504,7 +590,11 @@ fn wire_smart_select(window: &MainWindow) {
                 sync_gallery_if_similar(&win, tool);
 
                 let state = win.global::<AppState>();
-                state.set_selected_count(count_checked(&model));
+                // Commit draft switches only on Apply.
+                state.set_smart_select_keep_at_least_one(state.get_smart_select_draft_keep_one());
+                state.set_smart_select_keep_folder_no_dedup(state.get_smart_select_draft_keep_no_dedup());
+
+                update_selected_summary(&win, &model);
                 crate::jump_selected::reset_jump_state(&win);
 
                 let has_resolution = tool == ActiveTool::SimilarImages;
@@ -516,12 +606,16 @@ fn wire_smart_select(window: &MainWindow) {
                     state.set_smart_select_primary_value(SharedString::from(tb.config_name()));
                 }
                 let s_idx = state.get_smart_select_secondary_idx().max(0) as usize;
-                if s_idx == 0 {
-                    state.set_smart_select_secondary_value(SharedString::from("none"));
-                } else if let Some(&tb) = opts.get(s_idx - 1) {
-                    state.set_smart_select_secondary_value(SharedString::from(tb.config_name()));
+                let saved_sec_is_res = Tiebreaker::from_config_name(state.get_smart_select_secondary_value().as_str()).is_some_and(Tiebreaker::is_resolution);
+                if has_resolution || !saved_sec_is_res {
+                    if s_idx == 0 {
+                        state.set_smart_select_secondary_value(SharedString::from("none"));
+                    } else if let Some(&tb) = opts.get(s_idx - 1) {
+                        state.set_smart_select_secondary_value(SharedString::from(tb.config_name()));
+                    }
                 }
 
+                SMART_CACHE.with(|cell| *cell.borrow_mut() = None);
                 let settings = crate::settings::collect_settings_from_gui(&win);
                 crate::settings::save_settings(&settings);
                 state.set_smart_select_visible(false);

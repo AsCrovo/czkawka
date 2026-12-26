@@ -29,7 +29,11 @@ component SectionHeader {
                 vertical-alignment: TextVerticalAlignment.center;
             }
         }
-        Divider {}
+        Divider {
+            x: 0;
+            y: parent.height - 1px;
+            width: parent.width;
+        }
     }
 }
 
@@ -104,7 +108,7 @@ component DirRow {
             VerticalLayout {
                 alignment: LayoutAlignment.center;
                 horizontal-stretch: 1.0;
-                preferred-width: 20000px;
+                min-width: 0px;
                 spacing: 2px;
                 Text {
                     text: root.path;
@@ -139,7 +143,11 @@ component DirRow {
                 clicked => { root.remove(); }
             }
         }
-        Divider {}
+        Divider {
+            x: 0;
+            y: parent.height - 1px;
+            width: parent.width;
+        }
     }
 }
 
@@ -362,7 +370,7 @@ export component DirectoriesScreen {
 
                                 VerticalLayout {
                                     alignment: LayoutAlignment.center;
-                                    preferred-width: 20000px;
+                                    min-width: 0px;
                                     horizontal-stretch: 1.0;
                                     spacing: 2px;
                                     Text {
@@ -472,7 +480,7 @@ export component DirectoriesScreen {
 
                                 VerticalLayout {
                                     alignment: LayoutAlignment.center;
-                                    preferred-width: 20000px;
+                                    min-width: 0px;
                                     horizontal-stretch: 1.0;
                                     spacing: 2px;
                                     Text {
@@ -603,7 +611,8 @@ export component DirectoriesScreen {
         y: 0;
         width: root.width;
         height: root.height;
-        background: CediniaColors.shadow_sm;
+        z: 40;
+        background: CediniaColors.scrim;
 
         TouchArea { }  // consume clicks on overlay
 
@@ -707,7 +716,8 @@ export component DirectoriesScreen {
         y: 0;
         width: root.width;
         height: root.height;
-        background: CediniaColors.shadow_sm;
+        z: 45;
+        background: CediniaColors.scrim;
 
         TouchArea { }  // consume clicks on overlay
 

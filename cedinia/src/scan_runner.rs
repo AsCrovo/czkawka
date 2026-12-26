@@ -143,6 +143,13 @@ pub enum ScanRequest {
         filters: CommonFilters,
         accurate_categories: bool,
     },
+}
+
+/// Envelope carrying the UI-assigned `scan_id` so UI and worker share a single
+/// monotonic generation counter and stale results can never overwrite fresh ones.
+#[derive(Debug)]
+pub enum ScanCommand {
+    Start { scan_id: u32, request: ScanRequest },
     Stop,
 }
 
@@ -175,7 +182,7 @@ pub enum ScanResult {
 }
 
 pub trait ScanResultHandler: Send + Sync + 'static {
-    fn on_result(&self, result: ScanResult);
+    fn on_result(&self, scan_id: u32, result: ScanResult);
 }
 
 /// Holds a WakeLock for the scan's duration so Android doesn't throttle the worker thread.
@@ -197,9 +204,9 @@ impl Drop for ScanWakeLock {
     }
 }
 
-pub fn start_worker<H: ScanResultHandler>(handler: H) -> (Sender<ScanRequest>, Arc<AtomicBool>) {
+pub fn start_worker<H: ScanResultHandler>(handler: H) -> (Sender<ScanCommand>, Arc<AtomicBool>) {
     let stop_flag = Arc::new(AtomicBool::new(false));
-    let (req_tx, req_rx) = unbounded::<ScanRequest>();
+    let (req_tx, req_rx) = unbounded::<ScanCommand>();
     thread::Builder::new()
         .name("cedinia-scanner".into())
         .spawn({
@@ -210,24 +217,24 @@ pub fn start_worker<H: ScanResultHandler>(handler: H) -> (Sender<ScanRequest>, A
     (req_tx, stop_flag)
 }
 
-fn worker_loop<H: ScanResultHandler + Sync>(req_rx: &Receiver<ScanRequest>, handler: H, stop_flag: &Arc<AtomicBool>) {
+fn worker_loop<H: ScanResultHandler + Sync>(req_rx: &Receiver<ScanCommand>, handler: H, stop_flag: &Arc<AtomicBool>) {
     use std::sync::atomic::Ordering;
-    let mut scan_id: u32 = 0;
 
     let handler = Arc::new(handler);
 
-    while let Ok(req) = req_rx.recv() {
-        if matches!(req, ScanRequest::Stop) {
-            stop_flag.store(true, Ordering::Relaxed);
-            continue;
-        }
+    while let Ok(cmd) = req_rx.recv() {
+        let (scan_id, req) = match cmd {
+            ScanCommand::Stop => {
+                stop_flag.store(true, Ordering::Relaxed);
+                continue;
+            }
+            ScanCommand::Start { scan_id, request } => (scan_id, request),
+        };
 
-        scan_id += 1;
         #[cfg(target_os = "android")]
         let _wakelock = ScanWakeLock::acquire();
 
         match req {
-            ScanRequest::Stop => unreachable!(),
             ScanRequest::DuplicateFiles {
                 dirs,
                 check_method,
@@ -235,13 +242,13 @@ fn worker_loop<H: ScanResultHandler + Sync>(req_rx: &Receiver<ScanRequest>, hand
                 filters,
             } => {
                 let items = scan_duplicate_files(dirs, check_method, hash_type, &filters, stop_flag, &handler, scan_id);
-                handler.on_result(ScanResult::DuplicateFiles(items));
-                handler.on_result(ScanResult::Finished(scan_id));
+                handler.on_result(scan_id, ScanResult::DuplicateFiles(items));
+                handler.on_result(scan_id, ScanResult::Finished(scan_id));
             }
             ScanRequest::EmptyFolders { dirs, filters } => {
                 let items = scan_empty_folders(dirs, &filters, stop_flag, &handler, scan_id);
-                handler.on_result(ScanResult::EmptyFolders(items));
-                handler.on_result(ScanResult::Finished(scan_id));
+                handler.on_result(scan_id, ScanResult::EmptyFolders(items));
+                handler.on_result(scan_id, ScanResult::Finished(scan_id));
             }
             ScanRequest::SimilarImages {
                 dirs,
@@ -268,18 +275,18 @@ fn worker_loop<H: ScanResultHandler + Sync>(req_rx: &Receiver<ScanRequest>, hand
                     &handler,
                     scan_id,
                 );
-                handler.on_result(ScanResult::SimilarImages(items));
-                handler.on_result(ScanResult::Finished(scan_id));
+                handler.on_result(scan_id, ScanResult::SimilarImages(items));
+                handler.on_result(scan_id, ScanResult::Finished(scan_id));
             }
             ScanRequest::EmptyFiles { dirs, filters } => {
                 let items = scan_empty_files(dirs, &filters, stop_flag, &handler, scan_id);
-                handler.on_result(ScanResult::EmptyFiles(items));
-                handler.on_result(ScanResult::Finished(scan_id));
+                handler.on_result(scan_id, ScanResult::EmptyFiles(items));
+                handler.on_result(scan_id, ScanResult::Finished(scan_id));
             }
             ScanRequest::TemporaryFiles { dirs, extensions, filters } => {
                 let items = scan_temporary_files(dirs, extensions, &filters, stop_flag, &handler, scan_id);
-                handler.on_result(ScanResult::TemporaryFiles(items));
-                handler.on_result(ScanResult::Finished(scan_id));
+                handler.on_result(scan_id, ScanResult::TemporaryFiles(items));
+                handler.on_result(scan_id, ScanResult::Finished(scan_id));
             }
             ScanRequest::BigFiles {
                 dirs,
@@ -288,18 +295,18 @@ fn worker_loop<H: ScanResultHandler + Sync>(req_rx: &Receiver<ScanRequest>, hand
                 filters,
             } => {
                 let items = scan_big_files(dirs, search_mode, count, &filters, stop_flag, &handler, scan_id);
-                handler.on_result(ScanResult::BigFiles(items));
-                handler.on_result(ScanResult::Finished(scan_id));
+                handler.on_result(scan_id, ScanResult::BigFiles(items));
+                handler.on_result(scan_id, ScanResult::Finished(scan_id));
             }
             ScanRequest::BrokenFiles { dirs, checked_types, filters } => {
                 let items = scan_broken_files(dirs, checked_types, &filters, stop_flag, &handler, scan_id);
-                handler.on_result(ScanResult::BrokenFiles(items));
-                handler.on_result(ScanResult::Finished(scan_id));
+                handler.on_result(scan_id, ScanResult::BrokenFiles(items));
+                handler.on_result(scan_id, ScanResult::Finished(scan_id));
             }
             ScanRequest::BadExtensions { dirs, filters } => {
                 let items = scan_bad_extensions(dirs, &filters, stop_flag, &handler, scan_id);
-                handler.on_result(ScanResult::BadExtensions(items));
-                handler.on_result(ScanResult::Finished(scan_id));
+                handler.on_result(scan_id, ScanResult::BadExtensions(items));
+                handler.on_result(scan_id, ScanResult::Finished(scan_id));
             }
             ScanRequest::SameMusic {
                 dirs,
@@ -309,8 +316,8 @@ fn worker_loop<H: ScanResultHandler + Sync>(req_rx: &Receiver<ScanRequest>, hand
                 filters,
             } => {
                 let items = scan_same_music(dirs, music_similarity, approximate, check_method, &filters, stop_flag, &handler, scan_id);
-                handler.on_result(ScanResult::SameMusic(items));
-                handler.on_result(ScanResult::Finished(scan_id));
+                handler.on_result(scan_id, ScanResult::SameMusic(items));
+                handler.on_result(scan_id, ScanResult::Finished(scan_id));
             }
             ScanRequest::BadNames {
                 dirs,
@@ -333,13 +340,13 @@ fn worker_loop<H: ScanResultHandler + Sync>(req_rx: &Receiver<ScanRequest>, hand
                     non_ascii_graphical,
                     remove_duplicated_non_alpha,
                 );
-                handler.on_result(ScanResult::BadNames(items));
-                handler.on_result(ScanResult::Finished(scan_id));
+                handler.on_result(scan_id, ScanResult::BadNames(items));
+                handler.on_result(scan_id, ScanResult::Finished(scan_id));
             }
             ScanRequest::ExifRemover { dirs, filters } => {
                 let items = scan_exif_remover(dirs, &filters, stop_flag, &handler, scan_id);
-                handler.on_result(ScanResult::ExifRemover(items));
-                handler.on_result(ScanResult::Finished(scan_id));
+                handler.on_result(scan_id, ScanResult::ExifRemover(items));
+                handler.on_result(scan_id, ScanResult::Finished(scan_id));
             }
             ScanRequest::SimilarVideos {
                 dirs,
@@ -360,8 +367,8 @@ fn worker_loop<H: ScanResultHandler + Sync>(req_rx: &Receiver<ScanRequest>, hand
                     &handler,
                     scan_id,
                 );
-                handler.on_result(ScanResult::SimilarVideos(items));
-                handler.on_result(ScanResult::Finished(scan_id));
+                handler.on_result(scan_id, ScanResult::SimilarVideos(items));
+                handler.on_result(scan_id, ScanResult::Finished(scan_id));
             }
             ScanRequest::DiskUsage {
                 dirs,
@@ -369,8 +376,8 @@ fn worker_loop<H: ScanResultHandler + Sync>(req_rx: &Receiver<ScanRequest>, hand
                 accurate_categories,
             } => {
                 let (tree, info) = crate::disk_usage::scan_disk_usage(dirs, accurate_categories, &filters, stop_flag, &handler, scan_id);
-                handler.on_result(ScanResult::DiskUsage(Arc::new(tree), info));
-                handler.on_result(ScanResult::Finished(scan_id));
+                handler.on_result(scan_id, ScanResult::DiskUsage(Arc::new(tree), info));
+                handler.on_result(scan_id, ScanResult::Finished(scan_id));
             }
         }
     }
@@ -415,7 +422,7 @@ pub(crate) fn spawn_progress_forwarder<H: ScanResultHandler + Sync>(handler: Arc
                 is_indeterminate: display.current_progress.is_none(),
                 scan_id,
             };
-            handler.on_result(ScanResult::Progress(update));
+            handler.on_result(scan_id, ScanResult::Progress(update));
         }
     });
     (ptx, handle)

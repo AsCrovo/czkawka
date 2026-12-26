@@ -1,3 +1,6 @@
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::callbacks::get_model_for_tool;
@@ -28,14 +31,14 @@ pub(crate) enum DeleteEvent {
 
     Finished(Vec<String>, Vec<String>),
 
-    ListDeleteFinished(Vec<String>, Vec<String>),
+    ListDeleteFinished(ActiveTool, Vec<String>, Vec<String>),
 
-    ListRenameFinished(ActiveTool, usize, Vec<String>),
+    ListRenameFinished(ActiveTool, Vec<String>, Vec<String>),
 
     ExifCleanFinished(Vec<String>, Vec<String>),
 }
 
-pub(crate) fn execute_delete_selected(win: &MainWindow, tx: std::sync::mpsc::Sender<DeleteEvent>) {
+pub(crate) fn execute_delete_selected(win: &MainWindow, tx: std::sync::mpsc::Sender<DeleteEvent>, stop: Arc<AtomicBool>) {
     let tool = win.global::<AppState>().get_active_tool();
     let model = get_model_for_tool(win, tool);
     let vm = vm_of(&model);
@@ -52,6 +55,7 @@ pub(crate) fn execute_delete_selected(win: &MainWindow, tx: std::sync::mpsc::Sen
         return;
     }
 
+    stop.store(false, Ordering::Relaxed);
     let total = to_delete.len();
     win.global::<AppState>().set_delete_running(true);
     win.global::<AppState>().set_delete_progress_text(slint::SharedString::from(format!("0 / {total}")));
@@ -61,6 +65,9 @@ pub(crate) fn execute_delete_selected(win: &MainWindow, tx: std::sync::mpsc::Sen
         let mut errors: Vec<String> = Vec::new();
 
         for (i, (_idx, path)) in to_delete.iter().enumerate() {
+            if stop.load(Ordering::Relaxed) {
+                break;
+            }
             match delete_path(path) {
                 Ok(()) => {
                     deleted_paths.push(path.clone());
@@ -71,7 +78,7 @@ pub(crate) fn execute_delete_selected(win: &MainWindow, tx: std::sync::mpsc::Sen
                 let _ = tx.send(DeleteEvent::Progress(i + 1, total));
             }
         }
-        let _ = tx.send(DeleteEvent::ListDeleteFinished(deleted_paths, errors));
+        let _ = tx.send(DeleteEvent::ListDeleteFinished(tool, deleted_paths, errors));
     });
 }
 
@@ -103,10 +110,10 @@ pub(crate) fn execute_rename_selected(win: &MainWindow, tx: std::sync::mpsc::Sen
     win.global::<AppState>().set_delete_progress_text(slint::SharedString::from(format!("0 / {total}")));
 
     std::thread::spawn(move || {
-        let mut renamed_indices: Vec<usize> = Vec::new();
+        let mut renamed_paths: Vec<String> = Vec::new();
         let mut errors: Vec<String> = Vec::new();
 
-        for (i, (idx, full, proper_ext)) in to_rename.iter().enumerate() {
+        for (i, (_idx, full, proper_ext)) in to_rename.iter().enumerate() {
             let src = std::path::Path::new(full.as_str());
             let new_path = match src.file_stem() {
                 Some(stem) => {
@@ -119,15 +126,14 @@ pub(crate) fn execute_rename_selected(win: &MainWindow, tx: std::sync::mpsc::Sen
                 }
             };
             match std::fs::rename(full, &new_path) {
-                Ok(()) => renamed_indices.push(*idx),
+                Ok(()) => renamed_paths.push(full.clone()),
                 Err(err) => errors.push(format!("{full}\n  {err}")),
             }
             if i % 5 == 4 || i + 1 == total {
                 let _ = tx.send(DeleteEvent::Progress(i + 1, total));
             }
         }
-        let renamed = renamed_indices.len();
-        let _ = tx.send(DeleteEvent::ListRenameFinished(ActiveTool::BadExtensions, renamed, errors));
+        let _ = tx.send(DeleteEvent::ListRenameFinished(ActiveTool::BadExtensions, renamed_paths, errors));
     });
 }
 
@@ -159,7 +165,7 @@ pub(crate) fn execute_rename_bad_names(win: &MainWindow, tx: std::sync::mpsc::Se
     win.global::<AppState>().set_delete_progress_text(slint::SharedString::from(format!("0 / {total}")));
 
     std::thread::spawn(move || {
-        let mut renamed_count = 0usize;
+        let mut renamed_paths: Vec<String> = Vec::new();
         let mut errors: Vec<String> = Vec::new();
 
         for (i, (_idx, full, new_name)) in to_rename.iter().enumerate() {
@@ -172,14 +178,14 @@ pub(crate) fn execute_rename_bad_names(win: &MainWindow, tx: std::sync::mpsc::Se
                 }
             };
             match std::fs::rename(full, &new_path) {
-                Ok(()) => renamed_count += 1,
+                Ok(()) => renamed_paths.push(full.clone()),
                 Err(err) => errors.push(format!("{full}\n  {err}")),
             }
             if i % 5 == 4 || i + 1 == total {
                 let _ = tx.send(DeleteEvent::Progress(i + 1, total));
             }
         }
-        let _ = tx.send(DeleteEvent::ListRenameFinished(ActiveTool::BadNames, renamed_count, errors));
+        let _ = tx.send(DeleteEvent::ListRenameFinished(ActiveTool::BadNames, renamed_paths, errors));
     });
 }
 pub(crate) fn execute_clean_exif_selected(win: &MainWindow, tx: std::sync::mpsc::Sender<DeleteEvent>) {
@@ -262,57 +268,58 @@ pub(crate) fn handle_delete_event(win: &MainWindow, event: DeleteEvent) {
                 show_delete_errors(win, &errors);
             }
         }
-        DeleteEvent::ListDeleteFinished(deleted, errors) => {
+        DeleteEvent::ListDeleteFinished(tool, deleted, errors) => {
             win.global::<AppState>().set_delete_running(false);
 
             let del_set: std::collections::HashSet<String> = deleted.iter().cloned().collect();
             if !del_set.is_empty() {
-                let tool = win.global::<AppState>().get_active_tool();
-                let model = get_model_for_tool(win, tool);
-                let vm = vm_file_entry(&model);
-                let mut items: Vec<FileEntry> = vm.iter().collect();
-                items.retain(|e| {
-                    if e.is_header {
-                        return true;
-                    }
-                    let name = e
-                        .val_str
-                        .row_data(0)
-                        .map_or_else(|| panic!("Expected name in val_str[0] - {:?}", e.val_str), |s| s.to_string());
-                    let path = e
-                        .val_str
-                        .row_data(1)
-                        .map_or_else(|| panic!("Expected path in val_str[1] - {:?}", e.val_str), |s| s.to_string());
-                    let full = if path.is_empty() { name } else { format!("{path}/{name}") };
-                    !del_set.contains(&full)
-                });
-
-                loop {
-                    let mut removed = false;
-                    let mut i = 0;
-                    while i < items.len() {
-                        if items[i].is_header {
-                            let group_len = items[i + 1..].iter().take_while(|e| !e.is_header).count();
-                            if group_len <= 1 {
-                                let end = i + 1 + group_len;
-                                items.drain(i..end);
-                                removed = true;
-                                continue;
-                            }
-                        }
-                        i += 1;
-                    }
-                    if !removed {
-                        break;
-                    }
-                }
-                vm.set_vec(items);
-                win.global::<AppState>().set_selected_count(0);
-                crate::jump_selected::reset_jump_state(win);
-
-                // Guard by tool: rebuilding for other tools would wipe loaded similar-images results.
                 if tool == ActiveTool::SimilarImages {
+                    // Single source of truth for SimilarImages: rebuild both gallery and flat model together.
                     rebuild_similar_images_after_delete(win, &del_set);
+                } else {
+                    let model = get_model_for_tool(win, tool);
+                    let vm = vm_file_entry(&model);
+                    let mut items: Vec<FileEntry> = vm.iter().collect();
+                    items.retain(|e| {
+                        if e.is_header {
+                            return true;
+                        }
+                        let name = e
+                            .val_str
+                            .row_data(0)
+                            .map_or_else(|| panic!("Expected name in val_str[0] - {:?}", e.val_str), |s| s.to_string());
+                        let path = e
+                            .val_str
+                            .row_data(1)
+                            .map_or_else(|| panic!("Expected path in val_str[1] - {:?}", e.val_str), |s| s.to_string());
+                        let full = if path.is_empty() { name } else { format!("{path}/{name}") };
+                        !del_set.contains(&full)
+                    });
+
+                    loop {
+                        let mut removed = false;
+                        let mut i = 0;
+                        while i < items.len() {
+                            if items[i].is_header {
+                                let group_len = items[i + 1..].iter().take_while(|e| !e.is_header).count();
+                                if group_len <= 1 {
+                                    let end = i + 1 + group_len;
+                                    items.drain(i..end);
+                                    removed = true;
+                                    continue;
+                                }
+                            }
+                            i += 1;
+                        }
+                        if !removed {
+                            break;
+                        }
+                    }
+                    vm.set_vec(items);
+                    if win.global::<AppState>().get_active_tool() == tool {
+                        crate::model::update_selected_summary(win, &model);
+                        crate::jump_selected::reset_jump_state(win);
+                    }
                 }
             }
 
@@ -334,23 +341,36 @@ pub(crate) fn handle_delete_event(win: &MainWindow, event: DeleteEvent) {
                 show_delete_errors(win, &errors);
             }
         }
-        DeleteEvent::ListRenameFinished(tool, renamed, errors) => {
+        DeleteEvent::ListRenameFinished(tool, renamed_paths, errors) => {
             win.global::<AppState>().set_delete_running(false);
 
+            let renamed_set: std::collections::HashSet<String> = renamed_paths.iter().cloned().collect();
             let model = get_model_for_tool(win, tool);
             let vm = vm_file_entry(&model);
-            let items: Vec<FileEntry> = vm.iter().filter(|e| !e.checked).collect();
+            // Keep failed items visible so the user can inspect or retry them.
+            let items: Vec<FileEntry> = vm
+                .iter()
+                .filter(|e| {
+                    if e.is_header {
+                        return true;
+                    }
+                    let full = full_path_of(e);
+                    !renamed_set.contains(&full)
+                })
+                .collect();
             vm.set_vec(items);
-            win.global::<AppState>().set_selected_count(0);
-            crate::jump_selected::reset_jump_state(win);
+            if win.global::<AppState>().get_active_tool() == tool {
+                crate::model::update_selected_summary(win, &model);
+                crate::jump_selected::reset_jump_state(win);
+            }
 
             let status = if errors.is_empty() {
-                format!("{} {renamed} {}", crate::flc!("renamed_prefix"), crate::flc!("renamed_files_suffix"))
+                format!("{} {} {}", crate::flc!("renamed_prefix"), renamed_paths.len(), crate::flc!("renamed_files_suffix"))
             } else {
                 format!(
                     "{} {} {}, {} {}",
                     crate::flc!("renamed_prefix"),
-                    renamed,
+                    renamed_paths.len(),
                     crate::flc!("renamed_files_suffix"),
                     errors.len(),
                     crate::flc!("renamed_errors_suffix")
@@ -383,6 +403,7 @@ pub(crate) fn handle_delete_event(win: &MainWindow, event: DeleteEvent) {
                     .collect();
                 vm.set_vec(items);
                 win.global::<AppState>().set_selected_count(0);
+                win.global::<AppState>().set_selected_size_text(SharedString::default());
                 crate::jump_selected::reset_jump_state(win);
             }
 
@@ -422,18 +443,17 @@ pub(crate) fn handle_move_event(win: &MainWindow, event: MoveEvent) {
 
 /// Report the move outcome in the shared status bar and show error details.
 pub(crate) fn show_move_summary(win: &MainWindow, outcome: &MoveOutcome) {
-    let status = if outcome.errors.is_empty() {
-        format!("{} {} {}", crate::flc!("moved_prefix"), outcome.moved, crate::flc!("moved_suffix"))
-    } else {
-        format!(
-            "{} {} {}, {} {}",
-            crate::flc!("moved_prefix"),
-            outcome.moved,
-            crate::flc!("moved_suffix"),
-            outcome.errors.len(),
-            crate::flc!("moved_errors_suffix")
-        )
-    };
+    let mut parts = vec![format!("{} {} {}", crate::flc!("moved_prefix"), outcome.moved, crate::flc!("moved_suffix"))];
+    if outcome.skipped_same_dir > 0 {
+        parts.push(crate::flc!("move_skipped_summary", count = outcome.skipped_same_dir));
+    }
+    if outcome.fallback_moved > 0 {
+        parts.push(crate::flc!("move_fallback_summary", count = outcome.fallback_moved));
+    }
+    if !outcome.errors.is_empty() {
+        parts.push(format!("{} {}", outcome.errors.len(), crate::flc!("moved_errors_suffix")));
+    }
+    let status = parts.join(", ");
     win.global::<AppState>().set_status_message(SharedString::from(status));
 
     if !outcome.errors.is_empty() {

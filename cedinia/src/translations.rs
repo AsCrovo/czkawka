@@ -68,6 +68,7 @@ pub(crate) fn translate_items(app: &MainWindow) {
     t.set_cancel_text(flc!("cancel").into());
     t.set_delete_text(flc!("delete").into());
     t.set_rename_text(flc!("rename").into());
+    t.set_clean_exif_text(flc!("clean_exif").into());
 
     t.set_delete_errors_title_text(flc!("delete_errors_title").into());
     t.set_ok_text(flc!("ok").into());
@@ -297,6 +298,7 @@ pub(crate) fn translate_items(app: &MainWindow) {
     t.set_move_cloud_risk_warning_text(flc!("move_cloud_risk_warning").into());
     t.set_move_in_progress_text(flc!("move_in_progress").into());
     t.set_move_errors_title_text(flc!("move_errors_title").into());
+    t.set_move_current_target_hint_text(flc!("move_current_target_hint").into());
     t.set_settings_move_use_mediastore_text(flc!("settings_move_use_mediastore").into());
     t.set_settings_move_use_mediastore_desc_text(flc!("settings_move_use_mediastore_desc").into());
 
@@ -325,6 +327,7 @@ pub(crate) fn translate_items(app: &MainWindow) {
 
     // Quick jump to next selected
     t.set_jump_selected_text(flc!("jump_selected").into());
+    t.set_jump_prev_text(flc!("jump_prev").into());
 
     use std::fmt::Debug;
 

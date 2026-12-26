@@ -74,6 +74,7 @@ deselect_except_one = Deselect all except one
 cancel = Cancel
 delete = Delete
 rename = Rename
+clean_exif = Clean EXIF
 
 # Delete errors popup
 delete_errors_title = Failed to delete some files:
@@ -373,6 +374,9 @@ move_emptied_groups_warning = Warning: groups left with fewer than 2 images will
 move_cloud_risk_warning = MediaStore is off: files are moved with the plain file API. Cloud sync (e.g. Xiaomi Gallery) may re-download the originals and create duplicates.
 move_in_progress = Moving files...
 move_errors_title = Failed to move some files:
+move_current_target_hint = Selected destination (tap Move here below)
+move_skipped_summary = skipped { $count } (already there)
+move_fallback_summary = { $count } via plain move
 move_error_no_target = Choose a destination folder first.
 move_error_no_selection = Nothing is selected.
 move_error_no_parent = Choose a destination folder first.
@@ -425,3 +429,4 @@ smart_select_tb_ext = Extension preference
 
 # Quick jump to next selected
 jump_selected = Next
+jump_prev = Prev

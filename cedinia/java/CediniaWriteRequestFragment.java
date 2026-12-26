@@ -131,19 +131,14 @@ public class CediniaWriteRequestFragment extends Fragment {
     public void onActivityResult(int requestCode, int resultCode, Intent data) {
         Log.i(TAG, "onActivityResult: req=0x" + Integer.toHexString(requestCode) + " result=" + resultCode);
         if (requestCode == REQ_WRITE_REQUEST) {
-            Activity act = getActivity();
-            if (act != null) {
-                CediniaFilePicker.handleWriteRequestResult(act, requestCode, resultCode, data);
-            }
+            // Always forward even if getActivity() is null so Rust clears move_in_progress.
+            CediniaFilePicker.handleWriteRequestResult(getActivity(), requestCode, resultCode, data);
             detachSelf();
         }
     }
 
     private void reportCancel() {
-        Activity act = getActivity();
-        if (act != null) {
-            CediniaFilePicker.handleWriteRequestResult(act, REQ_WRITE_REQUEST, Activity.RESULT_CANCELED, null);
-        }
+        CediniaFilePicker.handleWriteRequestResult(getActivity(), REQ_WRITE_REQUEST, Activity.RESULT_CANCELED, null);
         detachSelf();
     }
 

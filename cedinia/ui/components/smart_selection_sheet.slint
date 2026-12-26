@@ -12,7 +12,7 @@ component CompactSwitchRow {
     in-out property <bool> value;
     callback toggled(bool);
 
-    height: 38px;
+    height: 44px;
 
     Rectangle {
         border-radius: 8px;
@@ -191,31 +191,45 @@ export component SmartSelectionSheet inherits ScrimDialog {
 
     dismissed => { root.closed(); }
 
-    // Title + live preview summary
+    // Keep sheet bounded so title & footer action buttons never clip on short screens.
     VerticalLayout {
-        spacing: 2px;
+        spacing: 10px;
 
-        Text {
-            text: Translations.smart_select_title_text;
-            color: CediniaColors.text_primary;
-            font-size: Fonts.title_lg;
-            font-weight: Fonts.bold;
-            horizontal-alignment: TextHorizontalAlignment.center;
+        // Title + live preview summary (pinned)
+        VerticalLayout {
+            spacing: 2px;
+
+            Text {
+                text: Translations.smart_select_title_text;
+                color: CediniaColors.text_primary;
+                font-size: Fonts.title_lg;
+                font-weight: Fonts.bold;
+                horizontal-alignment: TextHorizontalAlignment.center;
+            }
+
+            Text {
+                text: Translations.smart_select_preview_prefix_text
+                    + " " + AppState.smart_select_preview_count
+                    + " " + Translations.smart_select_preview_mid_text
+                    + " " + AppState.smart_select_preview_groups
+                    + " " + Translations.smart_select_preview_suffix_text;
+                color: CediniaColors.accent_light;
+                font-size: Fonts.body;
+                font-weight: Fonts.semibold;
+                horizontal-alignment: TextHorizontalAlignment.center;
+                overflow: TextOverflow.elide;
+            }
         }
 
-        Text {
-            text: Translations.smart_select_preview_prefix_text
-                + " " + AppState.smart_select_preview_count
-                + " " + Translations.smart_select_preview_mid_text
-                + " " + AppState.smart_select_preview_groups
-                + " " + Translations.smart_select_preview_suffix_text;
-            color: CediniaColors.accent_light;
-            font-size: Fonts.body;
-            font-weight: Fonts.semibold;
-            horizontal-alignment: TextHorizontalAlignment.center;
-            overflow: TextOverflow.elide;
-        }
-    }
+        // Scrollable middle section prevents overflow when dropdowns or extension lists expand.
+        Flickable {
+            vertical-stretch: 1.0;
+            height: min(body_vl.preferred-height, max(180px, root.height - 196px));
+            content-height: body_vl.preferred-height;
+
+            body_vl := VerticalLayout {
+                width: parent.width;
+                spacing: 10px;
 
     // ---- Section 1: Folders extracted from current scan results ----
     HorizontalLayout {
@@ -233,7 +247,7 @@ export component SmartSelectionSheet inherits ScrimDialog {
 
         if AppState.smart_select_folders.length > 1 : TouchButton {
             label: Translations.smart_select_reset_text;
-            min_h: 28px;
+            min_h: 36px;
             bg: CediniaColors.bg_surface;
             fg: CediniaColors.text_secondary;
             clicked => { AppState.smart_select_reset_folders(); }
@@ -333,7 +347,8 @@ export component SmartSelectionSheet inherits ScrimDialog {
                             alignment: LayoutAlignment.center;
                             Rectangle {
                                 height: 28px;
-                                width: 54px;
+                                min-width: 54px;
+                                width: max(54px, f_mode_txt.preferred-width + 14px);
                                 border-radius: 7px;
                                 background: folder.mode == 0
                                     ? CediniaColors.success.with-alpha(0.25)
@@ -347,7 +362,7 @@ export component SmartSelectionSheet inherits ScrimDialog {
                                         ? CediniaColors.danger
                                         : CediniaColors.border;
 
-                                Text {
+                                f_mode_txt := Text {
                                     text: folder.mode == 0
                                         ? Translations.smart_select_mode_keep_text
                                         : folder.mode == 2
@@ -426,7 +441,7 @@ export component SmartSelectionSheet inherits ScrimDialog {
 
             if AppState.smart_select_extensions.length > 1 : TouchButton {
                 label: Translations.smart_select_reset_text;
-                min_h: 28px;
+                min_h: 36px;
                 bg: CediniaColors.bg_surface;
                 fg: CediniaColors.text_secondary;
                 clicked => { AppState.smart_select_reset_extensions(); }
@@ -514,7 +529,8 @@ export component SmartSelectionSheet inherits ScrimDialog {
                                 alignment: LayoutAlignment.center;
                                 Rectangle {
                                     height: 26px;
-                                    width: 54px;
+                                    min-width: 54px;
+                                    width: max(54px, e_mode_txt.preferred-width + 14px);
                                     border-radius: 7px;
                                     background: ext_item.mode == 0
                                         ? CediniaColors.success.with-alpha(0.25)
@@ -528,7 +544,7 @@ export component SmartSelectionSheet inherits ScrimDialog {
                                             ? CediniaColors.danger
                                             : CediniaColors.border;
 
-                                    Text {
+                                    e_mode_txt := Text {
                                         text: ext_item.mode == 0
                                             ? Translations.smart_select_mode_keep_text
                                             : ext_item.mode == 2
@@ -557,43 +573,47 @@ export component SmartSelectionSheet inherits ScrimDialog {
 
     Divider {}
 
-    // ---- Section 3: Safety & dedup switches ----
+    // ---- Section 3: Safety & dedup switches (draft until Apply) ----
     VerticalLayout {
         spacing: 2px;
 
         CompactSwitchRow {
             label: Translations.smart_select_keep_one_text;
-            value <=> AppState.smart_select_keep_at_least_one;
+            value <=> AppState.smart_select_draft_keep_one;
             toggled => { AppState.smart_select_rule_changed(); }
         }
 
         CompactSwitchRow {
             label: Translations.smart_select_keep_no_dedup_text;
-            value <=> AppState.smart_select_keep_folder_no_dedup;
+            value <=> AppState.smart_select_draft_keep_no_dedup;
             toggled => { AppState.smart_select_rule_changed(); }
         }
     }
 
-    // ---- Action buttons ----
-    HorizontalLayout {
-        spacing: 10px;
-
-        TouchButton {
-            label: Translations.cancel_text;
-            horizontal-stretch: 1.0;
-            min_h: 44px;
-            bg: CediniaColors.bg_surface;
-            fg: CediniaColors.text_secondary;
-            clicked => { root.closed(); }
+            }
         }
 
-        TouchButton {
-            label: Translations.smart_select_apply_text + " (" + AppState.smart_select_preview_count + ")";
-            horizontal-stretch: 1.4;
-            min_h: 44px;
-            bg: CediniaColors.accent;
-            fg: CediniaColors.fg_on_accent;
-            clicked => { AppState.apply_smart_select(); }
+        // ---- Action buttons (pinned footer) ----
+        HorizontalLayout {
+            spacing: 10px;
+
+            TouchButton {
+                label: Translations.cancel_text;
+                horizontal-stretch: 1.0;
+                min_h: 44px;
+                bg: CediniaColors.bg_surface;
+                fg: CediniaColors.text_secondary;
+                clicked => { root.closed(); }
+            }
+
+            TouchButton {
+                label: Translations.smart_select_apply_text + " (" + AppState.smart_select_preview_count + ")";
+                horizontal-stretch: 1.4;
+                min_h: 44px;
+                bg: CediniaColors.accent;
+                fg: CediniaColors.fg_on_accent;
+                clicked => { AppState.apply_smart_select(); }
+            }
         }
     }
 }

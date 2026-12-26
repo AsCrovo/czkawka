@@ -15,8 +15,8 @@ export global CediniaColors {
 
     // Text
     out property <color> text_primary:   GeneralSettings.use_dark_theme ? #f0ece0 : #1a1208;
-    out property <color> text_secondary: GeneralSettings.use_dark_theme ? #a89878 : #5a4428;
-    out property <color> text_disabled:  GeneralSettings.use_dark_theme ? #787068 : #908878;
+    out property <color> text_secondary: GeneralSettings.use_dark_theme ? #a89878 : #4e3b22;
+    out property <color> text_disabled:  GeneralSettings.use_dark_theme ? #807870 : #6b6355;
 
     // Status
     out property <color> success: GeneralSettings.use_dark_theme ? #4caf50 : #2a7d2e;
@@ -29,15 +29,16 @@ export global CediniaColors {
     out property <color> ripple:  GeneralSettings.use_dark_theme ? #c8960c40 : #c8960c28;
 
     // Row colors
-    out property <color> row_normal:   GeneralSettings.use_dark_theme ? #1a1a1a : #e8e4db;
-    out property <color> row_alt:      GeneralSettings.use_dark_theme ? #202020 : #e2ddd4;
-    out property <color> row_selected: GeneralSettings.use_dark_theme ? #3a2e00 : #f5e898;
-    out property <color> row_header:   GeneralSettings.use_dark_theme ? #111111 : #f0ece4;
+    out property <color> row_normal:    GeneralSettings.use_dark_theme ? #1a1a1a : #e8e4db;
+    out property <color> row_alt:       GeneralSettings.use_dark_theme ? #202020 : #e2ddd4;
+    out property <color> row_selected:  GeneralSettings.use_dark_theme ? #3a2e00 : #f5e898;
+    out property <color> row_header:    GeneralSettings.use_dark_theme ? #111111 : #f0ece4;
+    out property <color> row_reference: GeneralSettings.use_dark_theme ? #1c2633 : #d9e5f5;
 
     // Navigation
     out property <color> nav_bg:       GeneralSettings.use_dark_theme ? #111111 : #d8d4cb;
-    out property <color> nav_active:   #c8960c;
-    out property <color> nav_inactive: GeneralSettings.use_dark_theme ? #606060 : #908878;
+    out property <color> nav_active:   GeneralSettings.use_dark_theme ? #c8960c : #8a5a00;
+    out property <color> nav_inactive: GeneralSettings.use_dark_theme ? #787878 : #665e52;
 
     // Foreground on coloured buttons
     out property <color> fg_on_accent:          #000000;   // black text on gold/bright buttons
@@ -63,9 +64,9 @@ export global CediniaColors {
     out property <color> tile_press:      GeneralSettings.use_dark_theme ? #ffffff22 : #00000022;
 
     // Compare view
-    out property <color> compare_close_bg:       #2a4a6a;
-    out property <color> compare_close_bg_hover: #3a6a9a;
-    out property <color> compare_close_icon:     #8ac4e8;
+    out property <color> compare_close_bg:       GeneralSettings.use_dark_theme ? #2a4a6a : #c9dff2;
+    out property <color> compare_close_bg_hover: GeneralSettings.use_dark_theme ? #3a6a9a : #b3d2ee;
+    out property <color> compare_close_icon:     GeneralSettings.use_dark_theme ? #8ac4e8 : #144a75;
     out property <color> compare_right_mark:     #ff7755;
     out property <color> compare_warn_banner:    #ff880033;
     out property <color> compare_diff_bg:        #000000;   // always black for diff
