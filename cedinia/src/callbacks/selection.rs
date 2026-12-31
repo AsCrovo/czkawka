@@ -649,3 +649,43 @@ pub(crate) fn sync_gallery_checked_from_flat(win: &MainWindow) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    const SMART_SHEET_SLINT: &str = include_str!("../../ui/components/smart_selection_sheet.slint");
+
+    #[test]
+    fn compact_rule_picker_uses_readonly_expanded_and_inline_list() {
+        let picker_start = SMART_SHEET_SLINT
+            .find("component CompactRulePicker")
+            .expect("CompactRulePicker definition missing");
+        let picker_end = SMART_SHEET_SLINT
+            .find("export component SmartSelectionSheet")
+            .expect("SmartSelectionSheet definition missing");
+        let picker = &SMART_SHEET_SLINT[picker_start..picker_end];
+
+        // Guard against mutating a one-way-bound `expanded` property from the child.
+        assert!(picker.contains("in property <bool>     expanded: false;") || picker.contains("in property <bool> expanded: false;"));
+        assert!(!picker.contains("in-out property <bool> expanded"));
+        assert!(!picker.contains("root.expanded ="));
+
+        // Guard against reintroducing a nested ListView inside the outer Flickable.
+        let picker_code: String = picker
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(!picker_code.contains("ListView"));
+        assert!(picker_code.contains("opt_vl := VerticalLayout"));
+        assert!(picker_code.contains("_opt_moved"));
+        assert!(picker_code.contains("_opt_start_y"));
+
+        // Parent must close the corresponding picker in option_selected.
+        let sheet = &SMART_SHEET_SLINT[picker_end..];
+        assert!(sheet.contains("root.primary_expanded = false;"));
+        assert!(sheet.contains("root.secondary_expanded = false;"));
+        assert!(sheet.contains("interactive: body_vl.preferred-height > self.height;"));
+        assert!(sheet.contains("_row_moved"));
+        assert!(sheet.contains("_row_start_y"));
+    }
+}

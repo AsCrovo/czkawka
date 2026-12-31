@@ -107,7 +107,15 @@
   - 清理 `directories_screen.slint` 布局 `20000px` hack 与 `Divider` 定位问题，统一遮罩透明度；优化外部存储卷名称显示。
 - **版本号同步**：应用版本递增至 `12.1.0`（`versionCode` 递增至 `7`）。
 
-## 九、固定发布签名 - 支持覆盖安装升级
+## 九、智能勾选下拉菜单触控与重开修复（v1.4.1 / 12.1.1）
+
+修复智能勾选弹窗「同目录 / 平局回退规则」中「首选」「次选」下拉菜单的两个交互缺陷：
+
+- **修复选中后无法重新展开**：此前 `CompactRulePicker` 将 `expanded` 声明为 `in-out` 并在选中项点击时直接赋值 `root.expanded = false;`，会永久破坏父组件传入的单向绑定 `expanded: root.primary_expanded / secondary_expanded`，导致再次点击标题无法展开。现改为只读 `in property <bool> expanded` 并由父组件在 `option_selected` 回调中收起，同时在关闭/取消/应用时显式重置展开状态。
+- **修复下拉菜单有时无法滑动**：此前 `CompactRulePicker` 在外层 `Flickable` 内嵌套了垂直 `ListView`，在 Android 触控下两者竞争垂直滑动手势。现参考设置页 `DropdownRow` 改为内联手风琴 `VerticalLayout`（7-10 项无需虚拟化），统一交由外层 `Flickable` 顺畅滑动；同时为选项、文件夹、扩展名行补充 8px 拖动防误触判断，并为外层 `Flickable` 增加基于内容溢出的 `interactive` 约束。
+- **版本号同步**：应用版本递增至 `12.1.1`（`versionCode` 递增至 `8`）。
+
+## 十、固定发布签名 - 支持覆盖安装升级
 
 CI 使用**固定签名配置**构建 Release APK（keystore 由仓库 Secrets 注入，且 dev / rdebug / release 各签名 profile **共用同一密钥**），因此后续版本**可直接覆盖安装升级**，无需卸载、不会丢失应用数据。
 

@@ -70,7 +70,7 @@ component CompactRulePicker {
     in property <string>   label;
     in property <[string]> options;
     in-out property <int>  selected: 0;
-    in-out property <bool> expanded: false;
+    in property <bool>     expanded: false;
     callback header_tapped();
     callback option_selected(int);
 
@@ -134,23 +134,49 @@ component CompactRulePicker {
         }
 
         if root.expanded : Rectangle {
-            height: min(root.options.length * 36px, 144px);
+            height: opt_vl.preferred-height;
             border-radius: 8px;
             background: CediniaColors.bg_card;
             border-width: 1px;
             border-color: CediniaColors.divider;
             clip: true;
 
-            ListView {
+            // Inline accordion (no nested ListView inside the outer Flickable) so
+            // Android touch drags scroll cleanly without competing vertical scrollers.
+            opt_vl := VerticalLayout {
+                spacing: 0px;
+
                 for opt[idx] in root.options : Rectangle {
                     height: 36px;
-                    background: idx == root.selected ? CediniaColors.accent_muted.with-alpha(0.55) : transparent;
+                    // Per-item drag tracking: prevents selecting an option on scroll release.
+                    property <bool>   _opt_moved:   false;
+                    property <length> _opt_start_y: 0px;
 
-                    TouchArea {
+                    background: opt_ta.has-hover
+                        ? CediniaColors.accent_muted.with-alpha(0.35)
+                        : (idx == root.selected ? CediniaColors.accent_muted.with-alpha(0.55) : transparent);
+                    animate background { duration: 80ms; }
+
+                    opt_ta := TouchArea {
+                        pointer-event(e) => {
+                            if (e.kind == PointerEventKind.down) {
+                                parent._opt_start_y = opt_ta.mouse-y;
+                                parent._opt_moved = false;
+                            } else if (e.kind == PointerEventKind.move) {
+                                if (opt_ta.mouse-y - parent._opt_start_y > 8px
+                                        || parent._opt_start_y - opt_ta.mouse-y > 8px) {
+                                    parent._opt_moved = true;
+                                }
+                            } else if (e.kind == PointerEventKind.cancel) {
+                                parent._opt_moved = true;
+                            }
+                        }
                         clicked => {
-                            root.selected = idx;
-                            root.expanded = false;
-                            root.option_selected(idx);
+                            if (!parent._opt_moved) {
+                                root.selected = idx;
+                                root.option_selected(idx);
+                            }
+                            parent._opt_moved = false;
                         }
                     }
 
@@ -189,7 +215,11 @@ export component SmartSelectionSheet inherits ScrimDialog {
     strong_scrim: true;
     dismissible: false;
 
-    dismissed => { root.closed(); }
+    dismissed => {
+        root.primary_expanded = false;
+        root.secondary_expanded = false;
+        root.closed();
+    }
 
     // Keep sheet bounded so title & footer action buttons never clip on short screens.
     VerticalLayout {
@@ -222,10 +252,11 @@ export component SmartSelectionSheet inherits ScrimDialog {
         }
 
         // Scrollable middle section prevents overflow when dropdowns or extension lists expand.
-        Flickable {
+        body_flick := Flickable {
             vertical-stretch: 1.0;
             height: min(body_vl.preferred-height, max(180px, root.height - 196px));
             content-height: body_vl.preferred-height;
+            interactive: body_vl.preferred-height > self.height;
 
             body_vl := VerticalLayout {
                 width: parent.width;
@@ -285,14 +316,34 @@ export component SmartSelectionSheet inherits ScrimDialog {
         ListView {
             for folder[idx] in AppState.smart_select_folders : Rectangle {
                 height: 48px;
+                property <bool>   _row_moved:   false;
+                property <length> _row_start_y: 0px;
                 background: folder.mode == 0
                     ? CediniaColors.success.with-alpha(0.10)
                     : folder.mode == 2
                         ? CediniaColors.danger.with-alpha(0.12)
                         : transparent;
 
-                TouchArea {
-                    clicked => { AppState.smart_select_cycle_folder(idx); }
+                folder_ta := TouchArea {
+                    pointer-event(e) => {
+                        if (e.kind == PointerEventKind.down) {
+                            parent._row_start_y = folder_ta.mouse-y;
+                            parent._row_moved = false;
+                        } else if (e.kind == PointerEventKind.move) {
+                            if (folder_ta.mouse-y - parent._row_start_y > 8px
+                                    || parent._row_start_y - folder_ta.mouse-y > 8px) {
+                                parent._row_moved = true;
+                            }
+                        } else if (e.kind == PointerEventKind.cancel) {
+                            parent._row_moved = true;
+                        }
+                    }
+                    clicked => {
+                        if (!parent._row_moved) {
+                            AppState.smart_select_cycle_folder(idx);
+                        }
+                        parent._row_moved = false;
+                    }
                 }
 
                 VerticalLayout {
@@ -407,7 +458,10 @@ export component SmartSelectionSheet inherits ScrimDialog {
             root.primary_expanded = !root.primary_expanded;
             if (root.primary_expanded) { root.secondary_expanded = false; }
         }
-        option_selected => { AppState.smart_select_rule_changed(); }
+        option_selected => {
+            root.primary_expanded = false;
+            AppState.smart_select_rule_changed();
+        }
     }
 
     CompactRulePicker {
@@ -419,7 +473,10 @@ export component SmartSelectionSheet inherits ScrimDialog {
             root.secondary_expanded = !root.secondary_expanded;
             if (root.secondary_expanded) { root.primary_expanded = false; }
         }
-        option_selected => { AppState.smart_select_rule_changed(); }
+        option_selected => {
+            root.secondary_expanded = false;
+            AppState.smart_select_rule_changed();
+        }
     }
 
     if AppState.smart_select_show_extensions : VerticalLayout {
@@ -476,14 +533,34 @@ export component SmartSelectionSheet inherits ScrimDialog {
             ListView {
                 for ext_item[idx] in AppState.smart_select_extensions : Rectangle {
                     height: 40px;
+                    property <bool>   _row_moved:   false;
+                    property <length> _row_start_y: 0px;
                     background: ext_item.mode == 0
                         ? CediniaColors.success.with-alpha(0.10)
                         : ext_item.mode == 2
                             ? CediniaColors.danger.with-alpha(0.12)
                             : transparent;
 
-                    TouchArea {
-                        clicked => { AppState.smart_select_cycle_extension(idx); }
+                    ext_ta := TouchArea {
+                        pointer-event(e) => {
+                            if (e.kind == PointerEventKind.down) {
+                                parent._row_start_y = ext_ta.mouse-y;
+                                parent._row_moved = false;
+                            } else if (e.kind == PointerEventKind.move) {
+                                if (ext_ta.mouse-y - parent._row_start_y > 8px
+                                        || parent._row_start_y - ext_ta.mouse-y > 8px) {
+                                    parent._row_moved = true;
+                                }
+                            } else if (e.kind == PointerEventKind.cancel) {
+                                parent._row_moved = true;
+                            }
+                        }
+                        clicked => {
+                            if (!parent._row_moved) {
+                                AppState.smart_select_cycle_extension(idx);
+                            }
+                            parent._row_moved = false;
+                        }
                     }
 
                     VerticalLayout {
@@ -601,7 +678,11 @@ export component SmartSelectionSheet inherits ScrimDialog {
                 min_h: 44px;
                 bg: CediniaColors.bg_surface;
                 fg: CediniaColors.text_secondary;
-                clicked => { root.closed(); }
+                clicked => {
+                    root.primary_expanded = false;
+                    root.secondary_expanded = false;
+                    root.closed();
+                }
             }
 
             TouchButton {
@@ -610,7 +691,11 @@ export component SmartSelectionSheet inherits ScrimDialog {
                 min_h: 44px;
                 bg: CediniaColors.accent;
                 fg: CediniaColors.fg_on_accent;
-                clicked => { AppState.apply_smart_select(); }
+                clicked => {
+                    root.primary_expanded = false;
+                    root.secondary_expanded = false;
+                    AppState.apply_smart_select();
+                }
             }
         }
     }

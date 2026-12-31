@@ -1,6 +1,6 @@
 [package]
 name = "cedinia"
-version = "12.1.0"
+version = "12.1.1"
 authors = ["Rafał Mikrut <mikrutrafal@protonmail.com>"]
 edition = "2024"
 rust-version = "1.94.1"
