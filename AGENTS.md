@@ -68,7 +68,7 @@
   ```powershell
   python -c "from fontTools.ttLib import TTFont; from pathlib import Path; import sys; r=Path('cedinia'); cm=TTFont(r/'assets/fonts/cedinia-cjk.ttf').getBestCmap(); s=(r/'i18n/zh-CN/cedinia.ftl').read_text(encoding='utf-8')+''.join(p.read_text(encoding='utf-8') for p in (r/'ui').rglob('*.slint')); miss=sorted({c for c in s if ('\u4e00'<=c<='\u9fff' or '\u3000'<=c<='\u303f' or '\uff00'<=c<='\uffef') and ord(c) not in cm}); print('MISSING CJK:', ''.join(miss)); sys.exit(bool(miss))"
   ```
-  若有缺失，用 `D:\orca\duplicate image cleaner\tools\build_cedinia_cjk.py`（需要 `NotoSansSC-VF.ttf` 源字体）重新生成子集并替换 `cedinia/assets/fonts/cedinia-cjk.ttf`，同时更新 `cedinia/THIRD_PARTY_LICENSES.txt`；不要手工编辑字体二进制或忽略检查结果。
+  若有缺失，用 `<WORKSPACE>\duplicate image cleaner\tools\build_cedinia_cjk.py`（需要 `NotoSansSC-VF.ttf` 源字体）重新生成子集并替换 `cedinia/assets/fonts/cedinia-cjk.ttf`，同时更新 `cedinia/THIRD_PARTY_LICENSES.txt`；不要手工编辑字体二进制或忽略检查结果。
 
 - **ScrimDialog 高度与 ListView 滚动约束**：
   `ScrimDialog` 的卡片高度等于内部 `VerticalLayout` 的 `preferred-height`、宽度为 `min(parent.width - side_margin, card_max_width)`，卡片 `clip: true` 且**没有内建滚动**。给 `@children` 放入未限高的 `ListView` 或超长内容会在卡片边界被裁剪，甚至把卡片顶出屏幕。
@@ -88,7 +88,7 @@
   `android.yml` 在 master push 时走 release（sed 打开 `lto` 与 `codegen-units`，产出 `cedinia-release-apk`，约 30 分钟），非 master 或 PR 走 debug 构建；两条路径前都会跑 `cargo test -p cedinia --lib`。
   纯文档或仅 CI 配置改动必须在 commit message 末尾加 `[skip ci]`（例如 `docs(cedinia): ... [skip ci]`），避免白跑 30 分钟；涉及功能代码的提交不得加 `[skip ci]`。
   工作流内置 `Release` 步骤要求 `vars.HAVE_PAT_REPOSITORY_TOKEN == '1'` 且写死 tag `Nightly`（当前变量未设置）；不要用它发 fork 包，fork 发版统一手动 `gh release create`（tag `cedinia-cjk-vX.Y.Z`），不要覆盖上游 `Nightly`。
-  上游 `qarmin/czkawka` 只读：不向 `upstream` push、不向上游开 PR/issue/评论；不修改 `D:\orca\PhotoSweep`、`D:\orca\acg-image-tracer`，不用外层 `D:\orca` 仓库提交本仓库（外层 `.git/info/exclude` 已忽略 `/czkawka/`）。
+  上游 `qarmin/czkawka` 只读：不向 `upstream` push、不向上游开 PR/issue/评论；不修改相邻的 `PhotoSweep`、`acg-image-tracer` 仓库，不用外层工作区仓库提交本仓库（外层 `.git/info/exclude` 已忽略 `/czkawka/`）。
 
 - **本机环境与构建入口**：
   Windows 本机默认 PATH 中没有 cargo/rustup，未安装 `cargo-apk`，Android 环境变量（`ANDROID_HOME` / `ANDROID_NDK_ROOT`）未按 CI 配置，且本机 NDK 版本与 CI（`27.2.12479018`）不一致；**不要把本机当作可信构建或发版环境**。真实编译、单测与 APK 产出统一走 GitHub Actions（`ubuntu-26.04`、JDK 17、NDK 27.2.12479018、platform/build-tools 35、目标 `aarch64-linux-android`）；本地只做文档、脚本、YAML 与字形校验。
@@ -115,9 +115,9 @@ gh run download <run-id> -R AsCrovo/czkawka -n cedinia-release-apk   # 非 maste
 cargo test -p cedinia --lib   # 需要 libfontconfig1-dev libfreetype-dev libxkbcommon-dev；当前 72 个测试
 
 # 3) APK 核验（Windows 本机 SDK build-tools）
-python "D:\orca\duplicate image cleaner\dist\verify_apk.py"   # 先把 APK 放到脚本硬编码路径；校验体积、.so、CJK 字体逐字节
-& "D:\apps\android-sdk\build-tools\35.0.0\apksigner.bat" verify --verbose --print-certs .\cedinia-cjk-vX.Y.Z-release.apk
-& "D:\apps\android-sdk\build-tools\35.0.0\aapt.exe" dump badging .\cedinia-cjk-vX.Y.Z-release.apk
+python "<WORKSPACE>\duplicate image cleaner\dist\verify_apk.py"   # 先把 APK 放到脚本硬编码路径；校验体积、.so、CJK 字体逐字节
+& "$env:ANDROID_HOME\build-tools\35.0.0\apksigner.bat" verify --verbose --print-certs .\cedinia-cjk-vX.Y.Z-release.apk
+& "$env:ANDROID_HOME\build-tools\35.0.0\aapt.exe" dump badging .\cedinia-cjk-vX.Y.Z-release.apk
 # 期望：package name=io.github.qarmin.cedinia；versionName 与版本联动；sdkVersion 26 / targetSdkVersion 35；native-code arm64-v8a；
 # apksigner 输出 Signer #1 certificate SHA-256 = 6258ecde...85fa，v2 + v3 校验通过。
 
@@ -129,9 +129,9 @@ gh release create cedinia-cjk-vX.Y.Z $apk SHA256SUMS.txt -R AsCrovo/czkawka --ti
 gh release view cedinia-cjk-vX.Y.Z -R AsCrovo/czkawka --json tagName,assets
 ```
 
-- 仓库位于 `D:\orca\czkawka`（独立 git 仓库）；外层 `D:\orca` 只通过 `.git/info/exclude` 忽略 `/czkawka/`，不要在外层 `git add` 或提交它。
+- 仓库位于 `<WORKSPACE>\czkawka`（独立 git 仓库）；外层工作区只通过 `.git/info/exclude` 忽略 `/czkawka/`，不要在外层 `git add` 或提交它。
 - 查看仓库配置：`gh secret list -R AsCrovo/czkawka`、`gh variable list -R AsCrovo/czkawka`、`gh workflow list -R AsCrovo/czkawka --all`；除 Android 外其他 workflow 必须保持 disabled。
-- 提交与推送：`git -C D:\orca\czkawka status --short`，`git -C D:\orca\czkawka push origin master`；纯文档/CI 配置 commit 以 `[skip ci]` 结尾后，用 `gh run list -R AsCrovo/czkawka --limit 3` 确认没有新 run 产生。
+- 提交与推送：`git status --short`，`git push origin master`；纯文档/CI 配置 commit 以 `[skip ci]` 结尾后，用 `gh run list -R AsCrovo/czkawka --limit 3` 确认没有新 run 产生。
 - 本地 YAML 语法自检：`python -c "import yaml; yaml.safe_load(open(r'.github/workflows/android.yml', encoding='utf-8'))"`。
 
 ## 5. 编码约定速记
